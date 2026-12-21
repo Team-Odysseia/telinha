@@ -21,6 +21,7 @@ type Deps struct {
 	Lobbies  LobbyCreator
 	Rooms    RoomNotifier
 	Config   config.Config
+	WS       http.Handler
 }
 
 // NewRouter cria o roteador HTTP.
@@ -42,6 +43,9 @@ func NewRouter(deps Deps) http.Handler {
 		api := &lobbyAPI{deps: deps, createLimit: newIPLimiter(rate.Every(12*time.Second), 5)}
 		r.Post("/api/lobbies", api.create)
 		r.Get("/api/lobbies/{code}", api.get)
+	}
+	if deps.WS != nil {
+		r.Get("/ws", deps.WS.ServeHTTP)
 	}
 	return r
 }

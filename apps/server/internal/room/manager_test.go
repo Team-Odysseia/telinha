@@ -286,3 +286,12 @@ func TestCreatedButNeverJoinedIsDeleted(t *testing.T) {
 	e.clock.Advance(61 * time.Second)
 	eventually(t, func() bool { return e.store.IsDeleted("SALA0001") })
 }
+
+func TestShutdownStopsTimers(t *testing.T) {
+	e := newEnv(t)
+	l := e.store.AddLobby("SALA0001", newDev(), 15, "")
+	e.mgr.LobbyCreated(l)
+	e.mgr.Shutdown()
+	e.clock.Advance(61 * time.Second)
+	never(t, func() bool { return e.store.IsDeleted("SALA0001") })
+}

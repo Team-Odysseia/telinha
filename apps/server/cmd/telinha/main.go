@@ -15,12 +15,15 @@ import (
 	"github.com/joho/godotenv"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jonboulle/clockwork"
 
 	"github.com/Team-Odysseia/telinha/apps/server/internal/config"
 	"github.com/Team-Odysseia/telinha/apps/server/internal/db"
 	"github.com/Team-Odysseia/telinha/apps/server/internal/httpapi"
 	"github.com/Team-Odysseia/telinha/apps/server/internal/identity"
 	"github.com/Team-Odysseia/telinha/apps/server/internal/lobby"
+	"github.com/Team-Odysseia/telinha/apps/server/internal/room"
+	"github.com/Team-Odysseia/telinha/apps/server/internal/ws"
 )
 
 func main() {
@@ -51,12 +54,23 @@ func run() error {
 		return err
 	}
 
+	ids := identity.NewStore(pool)
+	lobbies := lobby.NewPgStore(pool)
+	mgr := room.NewManager(lobbies, clockwork.NewRealClock(), room.Options{
+		EmptyGrace:       cfg.LobbyEmptyGrace,
+		PasswordAttempts: 5,
+		PasswordWindow:   5 * time.Minute,
+	})
+	defer mgr.Shutdown()
+
 	srv := &http.Server{
 		Addr: fmt.Sprintf(":%d", cfg.Port),
 		Handler: httpapi.NewRouter(httpapi.Deps{
-			Identity: identity.NewStore(pool),
-			Lobbies:  lobby.NewPgStore(pool),
+			Identity: ids,
+			Lobbies:  lobbies,
+			Rooms:    mgr,
 			Config:   cfg,
+			WS:       ws.Handler(mgr, ids, cfg, ws.Options{JoinTimeout: 10 * time.Second}),
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}

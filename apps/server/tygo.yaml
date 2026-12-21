@@ -1,0 +1,8 @@
+packages:
+  - path: "github.com/Team-Odysseia/telinha/apps/server/internal/protocol"
+    output_path: "../../packages/protocol/src/index.ts"
+    frontmatter: |
+      // Gerado por tygo a partir de apps/server/internal/protocol. Não edite à mão.
+    type_mappings:
+      time.Time: "string /* RFC3339 */"
+      json.RawMessage: "unknown"

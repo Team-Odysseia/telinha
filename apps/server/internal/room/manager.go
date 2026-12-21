@@ -226,3 +226,18 @@ func (m *Manager) Join(ctx context.Context, p JoinParams) (*Session, *protocol.E
 	}
 	return r.enter(p, flagged)
 }
+
+// Shutdown para os timers de todas as salas (usado ao desligar o servidor).
+func (m *Manager) Shutdown() {
+	m.mu.Lock()
+	rooms := make([]*Room, 0, len(m.rooms))
+	for _, r := range m.rooms {
+		rooms = append(rooms, r)
+	}
+	m.mu.Unlock()
+	for _, r := range rooms {
+		r.mu.Lock()
+		r.stopGraceLocked()
+		r.mu.Unlock()
+	}
+}
