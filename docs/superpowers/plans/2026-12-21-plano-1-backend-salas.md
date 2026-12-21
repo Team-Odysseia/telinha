@@ -119,7 +119,7 @@ packages/protocol/src/index.ts     # gerado pelo tygo (commitado)
 - [ ] **Step 3: Implementar**
   - `config.Load` com `caarlos0/env/v11`.
   - `NewRouter` com chi e os middlewares `RealIP` **desligado** (o IP é resolvido por `ClientIP`, Task 3), `Recoverer` e `slog`.
-  - `main.go`: carregar a config, montar o router e `http.ListenAndServe` com shutdown gracioso em SIGTERM.
+  - `main.go`: carregar `apps/server/.env` se existir (`github.com/joho/godotenv`, ignorando a ausência; em produção o Railway injeta as variáveis), carregar a config, montar o router e `http.ListenAndServe` com shutdown gracioso em SIGTERM. O `.env.example` já existe e não deve ser alterado sem necessidade.
   - Raiz: `pnpm-workspace.yaml` com `apps/*` e `packages/*`, e `package.json` com `"private": true` e `"packageManager": "pnpm@<versão estável atual>"`.
   - `Dockerfile` multi-stage: `golang:1.27` builda `./cmd/telinha` com `CGO_ENABLED=0`, e o runtime é `gcr.io/distroless/static`.
 - [ ] **Step 4: Rodar e ver passar.** `go test ./...` → PASS. `docker build apps/server` deve concluir.
