@@ -1,0 +1,45 @@
+name: server
+
+on:
+  push:
+    paths:
+      - "apps/server/**"
+      - "packages/protocol/**"
+      - ".github/workflows/server.yml"
+  pull_request:
+    paths:
+      - "apps/server/**"
+      - "packages/protocol/**"
+      - ".github/workflows/server.yml"
+
+jobs:
+  server:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/server
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: apps/server/go.mod
+          cache-dependency-path: apps/server/go.sum
+
+      - uses: sqlc-dev/setup-sqlc@v5
+        with:
+          sqlc-version: "1.31.1"
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: sqlc diff
+        run: sqlc diff
+
+      - name: tipos TS do protocolo atualizados
+        run: |
+          go run github.com/gzuidhof/tygo@v0.2.21 generate
+          git diff --exit-code -- ../../packages/protocol
+
+      - name: testes
+        run: go test -race ./...
