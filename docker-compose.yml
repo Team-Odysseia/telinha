@@ -1,0 +1,20 @@
+# Postgres 18 para desenvolvimento local e testes E2E.
+services:
+  db:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: telinha
+      POSTGRES_PASSWORD: telinha
+      POSTGRES_DB: telinha
+    ports:
+      - "5432:5432"
+    volumes:
+      - telinha-db:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U telinha"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  telinha-db:
