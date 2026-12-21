@@ -31,6 +31,12 @@ export const useRoomStore = defineStore("room", () => {
   const end = ref<EndInfo | null>(null);
   const joinError = ref<string | null>(null);
   let socket: RoomSocket | null = null;
+  // Senha de quem acabou de criar a sala: só em memória, usada uma vez.
+  let pending: { code: string; password: string } | null = null;
+
+  function rememberPassword(c: string, password: string) {
+    pending = { code: c, password };
+  }
 
   const me = computed(() => members.value.find((m) => m.id === you.value) ?? null);
   const owner = computed(() => members.value.find((m) => m.isOwner) ?? null);
@@ -128,7 +134,7 @@ export const useRoomStore = defineStore("room", () => {
     phase.value = "ended";
   }
 
-  async function open(c: string) {
+  async function open(c: string, factory: SocketFactory = defaultFactory) {
     leave();
     code.value = c;
     phase.value = "loading";
@@ -146,9 +152,11 @@ export const useRoomStore = defineStore("room", () => {
       return;
     }
     const nick = getNickname();
+    const pw = pending?.code === c ? pending.password : undefined;
+    pending = null;
     if (!nick) phase.value = "need_nickname";
-    else if (preview.value.hasPassword) phase.value = "need_password";
-    else join(nick);
+    else if (preview.value.hasPassword && pw === undefined) phase.value = "need_password";
+    else join(nick, pw, factory);
   }
 
   function join(nickname: string, password?: string, factory: SocketFactory = defaultFactory) {
@@ -177,7 +185,7 @@ export const useRoomStore = defineStore("room", () => {
   return {
     code, phase, preview, lobby, you, members, status, end, joinError,
     me, owner, isOwner, inviteLink, needsPassword,
-    apply, open, join, leave,
+    apply, open, join, leave, rememberPassword,
     kick: (id: string) => send("kick", target(id)),
     ban: (id: string) => send("ban", target(id)),
     transferOwner: (id: string) => send("transfer_owner", target(id)),

@@ -86,6 +86,17 @@ describe("room store", () => {
     expect(s.phase).toBe("need_password");
   });
 
+  it("quem criou a sala com senha entra direto, sem redigitar", async () => {
+    localStorage.setItem("telinha.nickname", "ana");
+    vi.mocked(getLobby).mockResolvedValue({ code: "ABCD2345", name: "Sala", hasPassword: true });
+    const s = useRoomStore();
+    s.rememberPassword("ABCD2345", "segredo");
+    await s.open("ABCD2345", factory);
+    expect(s.phase).toBe("joining");
+    last().open();
+    expect(last().sent[0]).toMatchObject({ type: "join", payload: { password: "segredo" } });
+  });
+
   it("open sem nickname pede o nickname", async () => {
     vi.mocked(getLobby).mockResolvedValue({ code: "ABCD2345", name: "Sala", hasPassword: false });
     const s = useRoomStore();

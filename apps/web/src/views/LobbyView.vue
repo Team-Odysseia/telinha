@@ -14,6 +14,16 @@ const store = useRoomStore();
 const router = useRouter();
 const { show } = useToast();
 const settingsOpen = ref(false);
+// O formulário continua montado enquanto a entrada é tentada, para não perder o
+// que a pessoa digitou se a senha estiver errada.
+const showForm = ref(false);
+watch(
+  () => store.phase,
+  (p) => {
+    if (p === "need_nickname" || p === "need_password") showForm.value = true;
+    else if (p !== "joining") showForm.value = false;
+  },
+);
 
 watch(
   () => props.code,
@@ -46,17 +56,18 @@ function submitJoin(v: { nickname: string; password?: string }) {
 <template>
   <main class="flex h-full flex-col">
     <!-- Entrando / pedindo dados -->
-    <div v-if="store.phase === 'loading' || store.phase === 'joining'" class="flex h-full items-center justify-center text-muted">
+    <div v-if="store.phase === 'loading' || (store.phase === 'joining' && !showForm)" class="flex h-full items-center justify-center text-muted">
       Entrando na sala…
     </div>
 
-    <div v-else-if="store.phase === 'need_nickname' || store.phase === 'need_password'" class="flex h-full items-center justify-center p-6">
+    <div v-else-if="showForm && (store.phase === 'need_nickname' || store.phase === 'need_password' || store.phase === 'joining')" class="flex h-full items-center justify-center p-6">
       <JoinForm
         :mode="store.phase === 'need_password' ? 'password' : 'nickname'"
         :needs-password="store.needsPassword"
         :initial-nickname="getNickname()"
         :error="store.joinError"
         :lobby-name="store.preview?.name"
+        :busy="store.phase === 'joining'"
         @submit="submitJoin"
       />
     </div>

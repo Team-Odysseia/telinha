@@ -4,8 +4,10 @@ import { useRouter } from "vue-router";
 import { ApiError, createLobby } from "../lib/api";
 import { getNickname, setNickname, validateNickname } from "../lib/device";
 import { useToast } from "../lib/toast";
+import { useRoomStore } from "../stores/room";
 
 const router = useRouter();
+const room = useRoomStore();
 const { show } = useToast();
 const name = ref("");
 const nickname = ref(getNickname());
@@ -40,6 +42,7 @@ async function create() {
   try {
     const code = await createLobby({ name: n, nickname: nickname.value.trim(), password: password.value || undefined });
     setNickname(nickname.value);
+    if (password.value) room.rememberPassword(code, password.value);
     await router.push({ name: "lobby", params: { code } });
   } catch (e) {
     const code = e instanceof ApiError ? e.code : "internal";
