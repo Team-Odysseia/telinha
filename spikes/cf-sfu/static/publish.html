@@ -1,0 +1,68 @@
+<!doctype html><meta charset="utf-8"><title>spike: publicar</title>
+<body style="background:#111;color:#eee;font:14px sans-serif">
+<canvas id="c" width="1280" height="720" style="width:640px"></canvas>
+<pre id="log"></pre>
+<script type="module">
+import { api, newPC, iceDone, drawStamp } from "./common.js";
+const q = new URLSearchParams(location.search);
+const codec = q.get("codec") ?? "vp8";
+const log = (m) => (document.getElementById("log").textContent += m + "\n");
+const c = document.getElementById("c"), ctx = c.getContext("2d");
+
+// Conteúdo com bastante movimento (parecido com jogo) para estressar o encoder.
+let t = 0;
+function frame() {
+  t++;
+  const g = ctx.createLinearGradient(0, 0, 1280, 720);
+  g.addColorStop(0, `hsl(${t % 360},70%,40%)`); g.addColorStop(1, `hsl(${(t + 180) % 360},70%,25%)`);
+  ctx.fillStyle = g; ctx.fillRect(0, 0, 1280, 720);
+  for (let i = 0; i < 24; i++) {
+    ctx.fillStyle = `hsl(${(i * 37 + t * 3) % 360},80%,60%)`;
+    const x = (Math.sin((t + i * 20) / 30) * 0.5 + 0.5) * 1180, y = 60 + (Math.cos((t + i * 13) / 23) * 0.5 + 0.5) * 560;
+    ctx.fillRect(x, y, 100, 60);
+  }
+  ctx.fillStyle = "#fff"; ctx.font = "bold 64px sans-serif";
+  ctx.fillText(`Telinha spike ${new Date().toLocaleTimeString()}`, 80 + (t * 4) % 400, 400);
+  drawStamp(ctx, Date.now());
+}
+setInterval(frame, 1000 / 30);
+
+const stream = c.captureStream(30);
+const track = stream.getVideoTracks()[0];
+track.contentHint = "motion";
+const pc = await newPC();
+const tr = pc.addTransceiver(track, {
+  direction: "sendonly",
+  sendEncodings: [
+    { rid: "a", maxBitrate: 2_000_000, maxFramerate: 30 },
+    { rid: "b", scaleResolutionDownBy: 2, maxBitrate: 600_000, maxFramerate: 30 },
+  ],
+});
+if (codec === "h264") {
+  const caps = RTCRtpSender.getCapabilities("video").codecs;
+  tr.setCodecPreferences([...caps.filter((x) => /h264/i.test(x.mimeType)), ...caps.filter((x) => !/h264/i.test(x.mimeType))]);
+}
+const { sessionId } = await api("/api/session", {});
+await pc.setLocalDescription(await pc.createOffer());
+await iceDone(pc);
+const res = await api("/api/publish", {
+  sessionId, sdp: pc.localDescription.sdp,
+  tracks: [{ location: "local", mid: tr.mid, trackName: "screen" }],
+});
+await pc.setRemoteDescription(res.sessionDescription);
+await new Promise((r) => { const ck = () => pc.connectionState === "connected" ? r() : setTimeout(ck, 100); ck(); });
+await api("/api/announce", { sessionId, trackName: "screen" });
+log(`publicando sessão ${sessionId} codec=${codec}`);
+window.ready = true;
+
+window.pubStats = async () => {
+  const out = [];
+  const stats = await pc.getStats();
+  stats.forEach((s) => {
+    if (s.type === "outbound-rtp" && s.kind === "video")
+      out.push({ rid: s.rid, w: s.frameWidth, h: s.frameHeight, fps: s.framesPerSecond, bytes: s.bytesSent,
+        limit: s.qualityLimitationReason, enc: s.encoderImplementation, codec: [...stats.values()].find((c) => c.id === s.codecId)?.mimeType });
+  });
+  return out;
+};
+</script>

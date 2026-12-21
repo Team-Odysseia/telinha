@@ -1,0 +1,60 @@
+<!doctype html><meta charset="utf-8"><title>spike: assistir</title>
+<body style="background:#111;color:#eee;font:14px sans-serif">
+<video id="v" autoplay playsinline muted style="width:640px;background:#000"></video>
+<canvas id="c" width="1280" height="720" style="display:none"></canvas>
+<pre id="log"></pre>
+<script type="module">
+import { api, newPC, iceDone, readStamp } from "./common.js";
+const q = new URLSearchParams(location.search);
+const rid = q.get("rid") ?? "a";
+const v = document.getElementById("v");
+const ctx = document.getElementById("c").getContext("2d", { willReadFrequently: true });
+
+const pub = await api("/api/current");
+const pc = await newPC();
+pc.ontrack = (e) => { v.srcObject = new MediaStream([e.track]); };
+const { sessionId } = await api("/api/session", {});
+const sub = await api("/api/subscribe", { sessionId, tracks: [{
+  location: "remote", sessionId: pub.sessionId, trackName: pub.trackName,
+  simulcast: { preferredRid: rid, priorityOrdering: q.get("prio") ?? "none", ridNotAvailable: "asciibetical" },
+}]});
+const mid = sub.tracks[0].mid;
+if (sub.requiresImmediateRenegotiation) {
+  await pc.setRemoteDescription(sub.sessionDescription);
+  await pc.setLocalDescription(await pc.createAnswer());
+  await iceDone(pc);
+  await api("/api/renegotiate", { sessionId, sdp: pc.localDescription.sdp });
+}
+const started = performance.now();
+let firstFrameMs = null;
+v.addEventListener("loadeddata", () => (firstFrameMs = performance.now() - started), { once: true });
+
+let lat = [];
+setInterval(() => {
+  if (v.readyState < 2) return;
+  ctx.drawImage(v, 0, 0, 1280, 720);
+  const ts = readStamp(ctx);
+  const d = Date.now() - ts;
+  if (d >= 0 && d < 10000) lat.push(d);
+}, 100);
+
+window.ready = true;
+window.setLayer = (r) => api("/api/layer", { sessionId, mid, rid: r });
+window.resetLat = () => (lat = []);
+let prev = null;
+window.viewStats = async () => {
+  let inb = null;
+  const stats = await pc.getStats();
+  stats.forEach((s) => { if (s.type === "inbound-rtp" && s.kind === "video") inb = s; });
+  const codec = inb && [...stats.values()].find((c) => c.id === inb.codecId)?.mimeType;
+  const now = { t: performance.now(), bytes: inb?.bytesReceived ?? 0 };
+  const kbps = prev ? Math.round(((now.bytes - prev.bytes) * 8) / (now.t - prev.t)) : null;
+  prev = now;
+  const sorted = [...lat].sort((a, b) => a - b);
+  const pct = (p) => sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * p))] : null;
+  return { codec, w: v.videoWidth, h: v.videoHeight, fps: inb?.framesPerSecond, kbps, freeze: inb?.freezeCount,
+    dropped: inb?.framesDropped, lost: inb?.packetsLost, decoder: inb?.decoderImplementation,
+    latP50: pct(0.5), latP95: pct(0.95), samples: sorted.length, firstFrameMs: firstFrameMs && Math.round(firstFrameMs),
+    conn: pc.connectionState };
+};
+</script>

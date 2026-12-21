@@ -173,6 +173,7 @@ A pessoa vive no navegador, e o app só transmite. O app precisa saber **quem** 
 - **Escolha de camada:**
   - Em tela cheia ou numa tile grande: 720p.
   - Em grade com tiles pequenas: 360p.
+  - **A camada é decidida pelo cliente, não pelo SFU.** O protótipo mostrou que o modo automático da Cloudflare (`priorityOrdering: "asciibetical"`) começa em 360p e não sobe. O site assina com `priorityOrdering: "none"` e troca de camada via `tracks/update`: desce para 360p quando a perda de pacotes ou os congelamentos sobem, e volta a tentar 720p depois de um tempo estável. (achado do protótipo, `spikes/cf-sfu/README.md`)
   - O espectador pode forçar 360p manualmente.
 - Volume individual por transmissão, mute e tela cheia.
 - Esboço da tela do lobby (layout final fica com o builder):
@@ -361,7 +362,7 @@ As miniaturas sobem por `POST /lobbies/{code}/streams/{id}/thumbnail` e a sala �
 
 ## 11. Ordem de construção sugerida
 
-1. **Protótipo descartável:** um app Rust mínimo publica a tela em 720p30 com simulcast na Cloudflare, via um backend Go mínimo, e uma página web assiste no Chrome e no Firefox. Medir latência, estabilidade e troca de camada.
+1. **Protótipo descartável** (feito em 2026-12-21, resultados em `spikes/cf-sfu/README.md`: 720p30 a ~2 Mbps, latência p50 ~85 ms, troca de camada funcionando no Chrome e no Firefox; o lado Rust ficou para o plano do app): um app Rust mínimo publica a tela em 720p30 com simulcast na Cloudflare, via um backend Go mínimo, e uma página web assiste no Chrome e no Firefox. Medir latência, estabilidade e troca de camada.
 2. Backend: lobbies, identidade, WS, presença e moderação, com o Postgres.
 3. Site: lobby, assistir e moderação.
 4. Pareamento app ↔ navegador, e transmitir no **Windows**.
