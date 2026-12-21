@@ -8,3 +8,7 @@ target/
 *.log
 test-results/
 playwright-report/
+
+# Anotações locais com segredos
+env.txt
+**/env.txt
