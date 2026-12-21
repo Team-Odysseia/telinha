@@ -14,8 +14,13 @@ import (
 
 	"github.com/joho/godotenv"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/Team-Odysseia/telinha/apps/server/internal/config"
+	"github.com/Team-Odysseia/telinha/apps/server/internal/db"
 	"github.com/Team-Odysseia/telinha/apps/server/internal/httpapi"
+	"github.com/Team-Odysseia/telinha/apps/server/internal/identity"
+	"github.com/Team-Odysseia/telinha/apps/server/internal/lobby"
 )
 
 func main() {
@@ -37,9 +42,22 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	pool, err := pgxpool.New(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return fmt.Errorf("postgres: %w", err)
+	}
+	defer pool.Close()
+	if err := db.Migrate(ctx, pool); err != nil {
+		return err
+	}
+
 	srv := &http.Server{
-		Addr:              fmt.Sprintf(":%d", cfg.Port),
-		Handler:           httpapi.NewRouter(httpapi.Deps{}),
+		Addr: fmt.Sprintf(":%d", cfg.Port),
+		Handler: httpapi.NewRouter(httpapi.Deps{
+			Identity: identity.NewStore(pool),
+			Lobbies:  lobby.NewPgStore(pool),
+			Config:   cfg,
+		}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
