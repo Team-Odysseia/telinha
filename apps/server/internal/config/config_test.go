@@ -1,0 +1,42 @@
+package config
+
+import (
+	"testing"
+	"time"
+)
+
+func TestLoadDefaults(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://x")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.Port != 8080 {
+		t.Errorf("Port = %d, want 8080", cfg.Port)
+	}
+	if cfg.DefaultMaxMembers != 15 {
+		t.Errorf("DefaultMaxMembers = %d, want 15", cfg.DefaultMaxMembers)
+	}
+	if cfg.LobbyEmptyGrace != 60*time.Second {
+		t.Errorf("LobbyEmptyGrace = %v, want 60s", cfg.LobbyEmptyGrace)
+	}
+}
+
+func TestLoadRequiresDatabaseURL(t *testing.T) {
+	t.Setenv("DATABASE_URL", "")
+	if _, err := Load(); err == nil {
+		t.Fatal("Load sem DATABASE_URL deveria falhar")
+	}
+}
+
+func TestLoadAllowedOrigins(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://x")
+	t.Setenv("ALLOWED_ORIGINS", "http://a.com,tauri://localhost")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if len(cfg.AllowedOrigins) != 2 || cfg.AllowedOrigins[1] != "tauri://localhost" {
+		t.Errorf("AllowedOrigins = %v", cfg.AllowedOrigins)
+	}
+}

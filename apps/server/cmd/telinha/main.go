@@ -1,0 +1,64 @@
+// Comando telinha inicia o servidor do Telinha.
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/joho/godotenv"
+
+	"github.com/Team-Odysseia/telinha/apps/server/internal/config"
+	"github.com/Team-Odysseia/telinha/apps/server/internal/httpapi"
+)
+
+func main() {
+	if err := run(); err != nil {
+		slog.Error("servidor encerrado com erro", "err", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	// Em desenvolvimento lê apps/server/.env; em produção o Railway injeta as variáveis.
+	_ = godotenv.Load()
+
+	cfg, err := config.Load()
+	if err != nil {
+		return fmt.Errorf("config: %w", err)
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	srv := &http.Server{
+		Addr:              fmt.Sprintf(":%d", cfg.Port),
+		Handler:           httpapi.NewRouter(httpapi.Deps{}),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+
+	errCh := make(chan error, 1)
+	go func() {
+		slog.Info("servidor ouvindo", "addr", srv.Addr)
+		errCh <- srv.ListenAndServe()
+	}()
+
+	select {
+	case err := <-errCh:
+		if !errors.Is(err, http.ErrServerClosed) {
+			return err
+		}
+		return nil
+	case <-ctx.Done():
+	}
+
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	return srv.Shutdown(shutdownCtx)
+}
