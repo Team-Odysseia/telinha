@@ -1,0 +1,189 @@
+import { computed, ref } from "vue";
+import { defineStore } from "pinia";
+import type { Envelope, LobbyInfo, Member, MemberLeft, OwnerChanged, RoomState } from "@telinha/protocol";
+import { ApiError, getLobby, type LobbyPreview } from "../lib/api";
+import { getNickname, setNickname } from "../lib/device";
+import { RoomSocket, type EndReason, type RoomSocketOptions, type SocketStatus } from "../lib/roomSocket";
+
+export type Phase = "idle" | "loading" | "need_nickname" | "need_password" | "joining" | "in_room" | "ended";
+
+export interface EndInfo {
+  title: string;
+  detail: string;
+  canRetry: boolean;
+}
+
+type SocketFactory = (o: RoomSocketOptions) => RoomSocket;
+const defaultFactory: SocketFactory = (o) => new RoomSocket(o);
+
+function ended(title: string, detail = "", canRetry = false): EndInfo {
+  return { title, detail, canRetry };
+}
+
+export const useRoomStore = defineStore("room", () => {
+  const code = ref("");
+  const phase = ref<Phase>("idle");
+  const preview = ref<LobbyPreview | null>(null);
+  const lobby = ref<LobbyInfo | null>(null);
+  const you = ref<string | null>(null);
+  const members = ref<Member[]>([]);
+  const status = ref<SocketStatus>("closed");
+  const end = ref<EndInfo | null>(null);
+  const joinError = ref<string | null>(null);
+  let socket: RoomSocket | null = null;
+
+  const me = computed(() => members.value.find((m) => m.id === you.value) ?? null);
+  const owner = computed(() => members.value.find((m) => m.isOwner) ?? null);
+  const isOwner = computed(() => me.value?.isOwner ?? false);
+  const inviteLink = computed(() => `${location.origin}/l/${code.value}`);
+  const needsPassword = computed(() => preview.value?.hasPassword ?? false);
+
+  function sortMembers() {
+    members.value.sort((a, b) => a.joinedAt.localeCompare(b.joinedAt));
+  }
+
+  function upsert(m: Member) {
+    const i = members.value.findIndex((x) => x.id === m.id);
+    if (i >= 0) members.value[i] = m;
+    else members.value.push(m);
+    sortMembers();
+  }
+
+  /** Aplica um envelope do servidor ao estado. */
+  function apply(e: Envelope) {
+    switch (e.type) {
+      case "room_state": {
+        const st = e.payload as RoomState;
+        lobby.value = st.lobby;
+        you.value = st.you;
+        members.value = [...st.members];
+        sortMembers();
+        joinError.value = null;
+        phase.value = "in_room";
+        break;
+      }
+      case "member_joined":
+      case "member_updated":
+        upsert(e.payload as Member);
+        break;
+      case "member_left": {
+        const id = (e.payload as MemberLeft).memberId;
+        members.value = members.value.filter((m) => m.id !== id);
+        break;
+      }
+      case "owner_changed": {
+        const id = (e.payload as OwnerChanged).memberId;
+        members.value = members.value.map((m) => ({ ...m, isOwner: m.id === id }));
+        break;
+      }
+      case "lobby_updated":
+        lobby.value = e.payload as LobbyInfo;
+        break;
+    }
+  }
+
+  function onEnd(r: EndReason) {
+    socket = null;
+    if (r.kind === "closed_by_user") {
+      phase.value = "idle";
+      return;
+    }
+    if (r.kind === "removed") {
+      const byReason: Record<string, EndInfo> = {
+        replaced: ended("Você abriu esta sala em outra aba", "Feche esta aba ou continue pela outra."),
+        kicked: ended("Você foi expulso da sala", "O dono da sala te removeu. Você pode tentar entrar de novo.", true),
+        banned: ended("Você foi banido desta sala"),
+      };
+      end.value = byReason[r.reason] ?? ended("Você saiu da sala", "", true);
+      phase.value = "ended";
+      return;
+    }
+    const err = r.error;
+    switch (err.code) {
+      case "wrong_password":
+      case "password_required":
+        joinError.value = err.message || "Senha incorreta.";
+        phase.value = "need_password";
+        return;
+      case "rate_limited":
+        joinError.value = "Muitas tentativas, espere alguns minutos";
+        phase.value = "need_password";
+        return;
+      case "invalid_request":
+        joinError.value = err.message || "Dados inválidos.";
+        phase.value = "need_nickname";
+        return;
+      case "lobby_full":
+        end.value = ended("A sala está cheia", "Tente de novo quando alguém sair.", true);
+        break;
+      case "banned":
+        end.value = ended("Você está banido desta sala");
+        break;
+      case "lobby_not_found":
+        end.value = ended("Essa sala não existe mais", "Salas vazias são apagadas depois de um minuto.");
+        break;
+      default:
+        end.value = ended("Não foi possível entrar na sala", err.message, true);
+    }
+    phase.value = "ended";
+  }
+
+  async function open(c: string) {
+    leave();
+    code.value = c;
+    phase.value = "loading";
+    end.value = null;
+    joinError.value = null;
+    try {
+      preview.value = await getLobby(c);
+    } catch (e) {
+      if (e instanceof ApiError && e.code === "lobby_not_found") {
+        end.value = ended("Essa sala não existe mais", "Salas vazias são apagadas depois de um minuto.");
+      } else {
+        end.value = ended("Não foi possível abrir a sala", "Verifique sua conexão e tente de novo.", true);
+      }
+      phase.value = "ended";
+      return;
+    }
+    const nick = getNickname();
+    if (!nick) phase.value = "need_nickname";
+    else if (preview.value.hasPassword) phase.value = "need_password";
+    else join(nick);
+  }
+
+  function join(nickname: string, password?: string, factory: SocketFactory = defaultFactory) {
+    setNickname(nickname);
+    joinError.value = null;
+    phase.value = "joining";
+    const s = factory({ code: code.value, nickname: nickname.trim(), password });
+    socket = s;
+    s.onEnvelope(apply);
+    s.onStatus((st) => (status.value = st));
+    s.onEnd(onEnd);
+    s.connect();
+  }
+
+  function leave() {
+    socket?.close();
+    socket = null;
+    lobby.value = null;
+    you.value = null;
+    members.value = [];
+  }
+
+  const send = (type: string, payload?: unknown) => socket?.send(type, payload);
+  const target = (memberId: string) => ({ memberId });
+
+  return {
+    code, phase, preview, lobby, you, members, status, end, joinError,
+    me, owner, isOwner, inviteLink, needsPassword,
+    apply, open, join, leave,
+    kick: (id: string) => send("kick", target(id)),
+    ban: (id: string) => send("ban", target(id)),
+    transferOwner: (id: string) => send("transfer_owner", target(id)),
+    grantShare: (id: string) => send("grant_share", target(id)),
+    revokeShare: (id: string) => send("revoke_share", target(id)),
+    setSharePolicy: (policy: "everyone" | "permitted") => send("set_share_policy", { policy }),
+    setPassword: (password: string | null) => send("set_password", { password }),
+  };
+});
