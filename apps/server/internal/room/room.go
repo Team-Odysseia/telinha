@@ -56,11 +56,6 @@ type Session struct {
 // MemberID devolve o ID (UUID do dispositivo) do membro.
 func (s *Session) MemberID() string { return s.id.String() }
 
-// Handle trata uma mensagem do cliente.
-func (s *Session) Handle(ctx context.Context, env protocol.Envelope) *protocol.Error {
-	return protocol.NewError(protocol.ErrInvalidRequest, "Mensagem desconhecida.")
-}
-
 // Leave tira o membro da sala. Pode ser chamado mais de uma vez.
 func (s *Session) Leave() {
 	s.room.leave(s)
