@@ -27,10 +27,10 @@ func TestParseToken(t *testing.T) {
 
 	padded := base64.URLEncoding.EncodeToString(make([]byte, 32)) // termina em "="
 	for name, tok := range map[string]string{
-		"31 bytes":     randToken(31),
-		"com padding":  padded,
-		"fora do b64":  valid[:40] + "+/" + valid[42:],
-		"vazio":        "",
+		"31 bytes":    randToken(31),
+		"com padding": padded,
+		"fora do b64": valid[:40] + "+/" + valid[42:],
+		"vazio":       "",
 	} {
 		if _, err := identity.ParseToken(tok); !errors.Is(err, identity.ErrInvalidToken) {
 			t.Errorf("%s: err = %v, want ErrInvalidToken", name, err)
