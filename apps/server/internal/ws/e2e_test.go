@@ -29,6 +29,11 @@ import (
 
 func newServer(t *testing.T) *httptest.Server {
 	t.Helper()
+	return newServerWith(t, ws.Options{JoinTimeout: 100 * time.Millisecond})
+}
+
+func newServerWith(t *testing.T, opts ws.Options) *httptest.Server {
+	t.Helper()
 	pool := testutil.NewPool(t)
 	cfg := config.Config{DefaultMaxMembers: 15, LobbyEmptyGrace: 200 * time.Millisecond}
 	lobbies := lobby.NewPgStore(pool)
@@ -38,7 +43,7 @@ func newServer(t *testing.T) *httptest.Server {
 	})
 	srv := httptest.NewServer(httpapi.NewRouter(httpapi.Deps{
 		Identity: ids, Lobbies: lobbies, Rooms: mgr, Config: cfg,
-		WS: ws.Handler(mgr, ids, cfg, ws.Options{JoinTimeout: 100 * time.Millisecond}),
+		WS: ws.Handler(mgr, ids, cfg, opts),
 	}))
 	t.Cleanup(func() { srv.Close(); mgr.Shutdown() })
 	return srv
@@ -225,5 +230,46 @@ func TestE2ELobbyGoneAfterGrace(t *testing.T) {
 	res.Body.Close()
 	if res.StatusCode != 404 {
 		t.Fatalf("status = %d, want 404", res.StatusCode)
+	}
+}
+
+func TestE2ESilentClientIsDroppedByPing(t *testing.T) {
+	srv := newServerWith(t, ws.Options{JoinTimeout: time.Second, PingInterval: 50 * time.Millisecond, PingTimeout: 100 * time.Millisecond})
+	code, ownerTok := createLobby(t, srv, "")
+	a, _ := join(t, srv, code, ownerTok, "ana", nil)
+
+	// A continua lendo (e respondendo aos pings) em segundo plano.
+	msgs := make(chan protocol.Envelope, 32)
+	go func() {
+		for {
+			var env protocol.Envelope
+			if err := wsjson.Read(context.Background(), a, &env); err != nil {
+				close(msgs)
+				return
+			}
+			msgs <- env
+		}
+	}()
+
+	// B entra e para de ler: não responde aos pings, como um notebook que dormiu.
+	_, stB := join(t, srv, code, token(), "bia", nil)
+
+	deadline := time.After(3 * time.Second)
+	for {
+		select {
+		case env, ok := <-msgs:
+			if !ok {
+				t.Fatal("A foi desconectado, mas deveria continuar")
+			}
+			if env.Type == protocol.TypeMemberLeft {
+				var left protocol.MemberLeft
+				_ = json.Unmarshal(env.Payload, &left)
+				if left.MemberID == stB.You {
+					return
+				}
+			}
+		case <-deadline:
+			t.Fatal("B silencioso não foi derrubado pelo ping")
+		}
 	}
 }

@@ -33,13 +33,14 @@ type Room struct {
 	lobby      lobby.Lobby
 	members    map[uuid.UUID]*member
 	granted    map[uuid.UUID]bool
+	recentLeft map[uuid.UUID]time.Time // quem saiu sozinho, para a tolerância de reconexão
 	graceTimer clockwork.Timer
 	graceGen   int
 	dead       bool
 }
 
 func newRoom(m *Manager, l lobby.Lobby, perms []uuid.UUID) *Room {
-	r := &Room{mgr: m, lobby: l, members: map[uuid.UUID]*member{}, granted: map[uuid.UUID]bool{}}
+	r := &Room{mgr: m, lobby: l, members: map[uuid.UUID]*member{}, granted: map[uuid.UUID]bool{}, recentLeft: map[uuid.UUID]time.Time{}}
 	for _, id := range perms {
 		r.granted[id] = true
 	}
@@ -194,6 +195,15 @@ func (r *Room) leave(s *Session) {
 // removeLocked tira m da sala, avisa os outros e cuida de dono e tolerância.
 func (r *Room) removeLocked(m *member, reason string) {
 	delete(r.members, m.id)
+	if reason == protocol.ReasonLeft {
+		now := r.mgr.clock.Now()
+		for id, t := range r.recentLeft {
+			if now.Sub(t) >= r.mgr.opts.EmptyGrace {
+				delete(r.recentLeft, id)
+			}
+		}
+		r.recentLeft[m.id] = now
+	}
 	r.broadcast(protocol.Make(protocol.TypeMemberLeft, protocol.MemberLeft{MemberID: m.id.String(), Reason: reason}), uuid.Nil)
 
 	if len(r.members) == 0 {
@@ -259,4 +269,14 @@ func (r *Room) expire(gen int) {
 		internalErr(err)
 	}
 	r.mgr.forget(r)
+}
+
+// reconnectingLocked diz se o dispositivo ainda é membro ou saiu há menos que a
+// tolerância; nesses casos a senha (talvez trocada depois) não é exigida.
+func (r *Room) reconnectingLocked(id uuid.UUID) bool {
+	if r.members[id] != nil {
+		return true
+	}
+	t, ok := r.recentLeft[id]
+	return ok && r.mgr.clock.Now().Sub(t) < r.mgr.opts.EmptyGrace
 }

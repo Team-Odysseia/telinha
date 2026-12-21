@@ -162,3 +162,18 @@ func TestStoreOwnerPolicyPassword(t *testing.T) {
 		t.Fatal("senha não foi removida")
 	}
 }
+
+func TestStoreListLive(t *testing.T) {
+	pool := testutil.NewPool(t)
+	s := lobby.NewPgStore(pool)
+	ctx := context.Background()
+	owner := newDevice(t, pool)
+	a, b := newLobby(t, s, owner), newLobby(t, s, owner)
+	if err := s.SoftDelete(ctx, b.ID); err != nil {
+		t.Fatal(err)
+	}
+	live, err := s.ListLive(ctx)
+	if err != nil || len(live) != 1 || live[0].Code != a.Code {
+		t.Fatalf("ListLive = %+v, %v", live, err)
+	}
+}

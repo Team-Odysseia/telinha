@@ -70,6 +70,40 @@ func (q *Queries) GetLiveLobbyByCode(ctx context.Context, code string) (Lobby, e
 	return i, err
 }
 
+const listLiveLobbies = `-- name: ListLiveLobbies :many
+SELECT id, code, name, owner_device_id, password_hash, share_policy, max_members, created_at, deleted_at FROM lobbies WHERE deleted_at IS NULL
+`
+
+func (q *Queries) ListLiveLobbies(ctx context.Context) ([]Lobby, error) {
+	rows, err := q.db.Query(ctx, listLiveLobbies)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Lobby
+	for rows.Next() {
+		var i Lobby
+		if err := rows.Scan(
+			&i.ID,
+			&i.Code,
+			&i.Name,
+			&i.OwnerDeviceID,
+			&i.PasswordHash,
+			&i.SharePolicy,
+			&i.MaxMembers,
+			&i.CreatedAt,
+			&i.DeletedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const setLobbyOwner = `-- name: SetLobbyOwner :exec
 UPDATE lobbies SET owner_device_id = $2 WHERE id = $1
 `

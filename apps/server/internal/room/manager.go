@@ -20,6 +20,7 @@ import (
 // Store é a persistência que as salas usam.
 type Store interface {
 	GetLiveByCode(ctx context.Context, code string) (lobby.Lobby, error)
+	ListLive(ctx context.Context) ([]lobby.Lobby, error)
 	SetOwner(ctx context.Context, lobbyID, deviceID uuid.UUID) error
 	SoftDelete(ctx context.Context, lobbyID uuid.UUID) error
 	SetSharePolicy(ctx context.Context, lobbyID uuid.UUID, policy string) error
@@ -42,9 +43,10 @@ type Conn interface {
 
 // Options ajusta o comportamento das salas.
 type Options struct {
-	EmptyGrace       time.Duration
-	PasswordAttempts int
-	PasswordWindow   time.Duration
+	EmptyGrace         time.Duration
+	PasswordAttempts   int // por (IP, dispositivo)
+	IPPasswordAttempts int // por IP, para quem troca de token a cada tentativa
+	PasswordWindow     time.Duration
 }
 
 // JoinParams são os dados de entrada numa sala.
@@ -71,13 +73,16 @@ type Manager struct {
 	mu    sync.Mutex
 	rooms map[string]*Room
 
-	pwMu    sync.Mutex
-	pwFails map[pwKey][]time.Time
+	pwMu      sync.Mutex
+	pwFails   map[pwKey][]time.Time
+	ipFails   map[netip.Addr][]time.Time
+	lastSweep time.Time
 }
 
 // NewManager cria o gerenciador de salas.
 func NewManager(store Store, clock clockwork.Clock, opts Options) *Manager {
-	return &Manager{store: store, clock: clock, opts: opts, rooms: map[string]*Room{}, pwFails: map[pwKey][]time.Time{}}
+	return &Manager{store: store, clock: clock, opts: opts, rooms: map[string]*Room{},
+		pwFails: map[pwKey][]time.Time{}, ipFails: map[netip.Addr][]time.Time{}}
 }
 
 var (
@@ -155,28 +160,49 @@ func (m *Manager) forget(r *Room) {
 	m.mu.Unlock()
 }
 
+// recent filtra as falhas ainda dentro da janela.
+func recent(ts []time.Time, cutoff time.Time) []time.Time {
+	out := ts[:0]
+	for _, t := range ts {
+		if t.After(cutoff) {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+func prune[K comparable](mp map[K][]time.Time, cutoff time.Time) {
+	for k, ts := range mp {
+		if ts = recent(ts, cutoff); len(ts) == 0 {
+			delete(mp, k)
+		} else {
+			mp[k] = ts
+		}
+	}
+}
+
+// pwLimited diz se o par (IP, dispositivo) ou o IP estourou as tentativas de senha.
 func (m *Manager) pwLimited(k pwKey) bool {
 	m.pwMu.Lock()
 	defer m.pwMu.Unlock()
-	cutoff := m.clock.Now().Add(-m.opts.PasswordWindow)
-	fails := m.pwFails[k][:0]
-	for _, t := range m.pwFails[k] {
-		if t.After(cutoff) {
-			fails = append(fails, t)
-		}
+	now := m.clock.Now()
+	cutoff := now.Add(-m.opts.PasswordWindow)
+	if now.Sub(m.lastSweep) > time.Minute {
+		prune(m.pwFails, cutoff)
+		prune(m.ipFails, cutoff)
+		m.lastSweep = now
 	}
-	if len(fails) == 0 {
-		delete(m.pwFails, k)
-	} else {
-		m.pwFails[k] = fails
-	}
-	return len(fails) >= m.opts.PasswordAttempts
+	pair := len(recent(m.pwFails[k], cutoff))
+	ip := len(recent(m.ipFails[k.ip], cutoff))
+	return pair >= m.opts.PasswordAttempts || (m.opts.IPPasswordAttempts > 0 && ip >= m.opts.IPPasswordAttempts)
 }
 
 func (m *Manager) pwFail(k pwKey) {
 	m.pwMu.Lock()
 	defer m.pwMu.Unlock()
-	m.pwFails[k] = append(m.pwFails[k], m.clock.Now())
+	now := m.clock.Now()
+	m.pwFails[k] = append(m.pwFails[k], now)
+	m.ipFails[k.ip] = append(m.ipFails[k.ip], now)
 }
 
 // Join valida e coloca o dispositivo na sala.
@@ -203,14 +229,15 @@ func (m *Manager) Join(ctx context.Context, p JoinParams) (*Session, *protocol.E
 		return nil, errBanned
 	}
 
-	key := pwKey{ip: p.IP, dev: p.DeviceID}
-	if m.pwLimited(key) {
-		return nil, protocol.NewError(protocol.ErrRateLimited, "Muitas tentativas de senha. Espere alguns minutos.")
-	}
 	r.mu.Lock()
 	hash := r.lobby.PasswordHash
+	reconnecting := r.reconnectingLocked(p.DeviceID)
 	r.mu.Unlock()
-	if hash != nil {
+	key := pwKey{ip: p.IP, dev: p.DeviceID}
+	if hash != nil && !reconnecting && m.pwLimited(key) {
+		return nil, protocol.NewError(protocol.ErrRateLimited, "Muitas tentativas de senha. Espere alguns minutos.")
+	}
+	if hash != nil && !reconnecting {
 		if p.Password == nil {
 			return nil, protocol.NewError(protocol.ErrPasswordRequired, "Essa sala tem senha.")
 		}
@@ -240,4 +267,20 @@ func (m *Manager) Shutdown() {
 		r.stopGraceLocked()
 		r.mu.Unlock()
 	}
+}
+
+// Recover abre as salas vivas do banco ao iniciar o servidor e inicia a
+// tolerância de cada uma: quem reconectar em até EmptyGrace mantém a sala; as
+// demais são excluídas, como qualquer sala vazia.
+func (m *Manager) Recover(ctx context.Context) error {
+	live, err := m.store.ListLive(ctx)
+	if err != nil {
+		return err
+	}
+	for _, l := range live {
+		if _, perr := m.room(ctx, l.Code); perr != nil && perr.Code != protocol.ErrLobbyNotFound {
+			return perr
+		}
+	}
+	return nil
 }

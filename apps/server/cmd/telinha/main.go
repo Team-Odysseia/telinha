@@ -57,11 +57,15 @@ func run() error {
 	ids := identity.NewStore(pool)
 	lobbies := lobby.NewPgStore(pool)
 	mgr := room.NewManager(lobbies, clockwork.NewRealClock(), room.Options{
-		EmptyGrace:       cfg.LobbyEmptyGrace,
-		PasswordAttempts: 5,
-		PasswordWindow:   5 * time.Minute,
+		EmptyGrace:         cfg.LobbyEmptyGrace,
+		PasswordAttempts:   5,
+		IPPasswordAttempts: 20,
+		PasswordWindow:     5 * time.Minute,
 	})
 	defer mgr.Shutdown()
+	if err := mgr.Recover(ctx); err != nil {
+		return fmt.Errorf("recuperar salas: %w", err)
+	}
 
 	srv := &http.Server{
 		Addr: fmt.Sprintf(":%d", cfg.Port),
@@ -70,7 +74,11 @@ func run() error {
 			Lobbies:  lobbies,
 			Rooms:    mgr,
 			Config:   cfg,
-			WS:       ws.Handler(mgr, ids, cfg, ws.Options{JoinTimeout: 10 * time.Second}),
+			WS: ws.Handler(mgr, ids, cfg, ws.Options{
+				JoinTimeout:  10 * time.Second,
+				PingInterval: 25 * time.Second,
+				PingTimeout:  10 * time.Second,
+			}),
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}

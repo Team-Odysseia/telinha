@@ -18,3 +18,6 @@ UPDATE lobbies SET share_policy = $2 WHERE id = $1;
 
 -- name: SetLobbyPasswordHash :exec
 UPDATE lobbies SET password_hash = $2 WHERE id = $1;
+
+-- name: ListLiveLobbies :many
+SELECT * FROM lobbies WHERE deleted_at IS NULL;

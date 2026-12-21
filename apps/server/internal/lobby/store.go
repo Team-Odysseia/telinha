@@ -152,3 +152,16 @@ func (s *PgStore) IsIPFlagged(ctx context.Context, lobbyID uuid.UUID, ip netip.A
 	}
 	return s.q.IsIPFlagged(ctx, sqlc.IsIPFlaggedParams{LobbyID: lobbyID, Ip: &ip})
 }
+
+// ListLive lista as salas vivas (usado na recuperação ao iniciar o servidor).
+func (s *PgStore) ListLive(ctx context.Context) ([]Lobby, error) {
+	rows, err := s.q.ListLiveLobbies(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Lobby, len(rows))
+	for i, r := range rows {
+		out[i] = fromRow(r)
+	}
+	return out, nil
+}

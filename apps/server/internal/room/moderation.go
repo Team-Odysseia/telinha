@@ -15,6 +15,9 @@ var (
 	errForbidden = protocol.NewError(protocol.ErrForbidden, "Só o dono da sala pode fazer isso.")
 )
 
+// hashPassword é uma variável para os testes conferirem quando o argon2 roda.
+var hashPassword = lobby.HashPassword
+
 var ownerOnly = map[string]bool{
 	protocol.TypeKick:           true,
 	protocol.TypeBan:            true,
@@ -32,9 +35,16 @@ func (s *Session) Handle(ctx context.Context, env protocol.Envelope) *protocol.E
 		return protocol.NewError(protocol.ErrInvalidRequest, "Mensagem desconhecida.")
 	}
 
-	// A senha é calculada fora do lock (argon2 é caro).
+	// A senha é calculada fora do lock (argon2 é caro), mas só depois de
+	// confirmar que quem pede é o dono.
 	var newHash *string
 	if env.Type == protocol.TypeSetPassword {
+		r.mu.Lock()
+		perr := r.checkOwnerLocked(s)
+		r.mu.Unlock()
+		if perr != nil {
+			return perr
+		}
 		var req protocol.SetPasswordRequest
 		if json.Unmarshal(env.Payload, &req) != nil {
 			return errInvalid
@@ -43,7 +53,7 @@ func (s *Session) Handle(ctx context.Context, env protocol.Envelope) *protocol.E
 			if lobby.ValidatePassword(*req.Password) != nil {
 				return protocol.NewError(protocol.ErrInvalidRequest, "Senha inválida (1 a 64 caracteres).")
 			}
-			h, err := lobby.HashPassword(*req.Password)
+			h, err := hashPassword(*req.Password)
 			if err != nil {
 				return internalErr(err)
 			}
@@ -53,11 +63,8 @@ func (s *Session) Handle(ctx context.Context, env protocol.Envelope) *protocol.E
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if s.left || r.members[s.id] == nil || r.members[s.id].session != s {
-		return errInvalid
-	}
-	if !r.isOwner(s.id) {
-		return errForbidden
+	if perr := r.checkOwnerLocked(s); perr != nil {
+		return perr
 	}
 
 	switch env.Type {
@@ -153,4 +160,15 @@ func (r *Room) ejectLocked(m *member, reason string) {
 	m.conn.Send(protocol.Make(protocol.TypeRemoved, protocol.Removed{Reason: reason}))
 	m.conn.Close(reason)
 	r.removeLocked(m, reason)
+}
+
+// checkOwnerLocked confirma que a sessão ainda está na sala e é do dono.
+func (r *Room) checkOwnerLocked(s *Session) *protocol.Error {
+	if s.left || r.members[s.id] == nil || r.members[s.id].session != s {
+		return errInvalid
+	}
+	if !r.isOwner(s.id) {
+		return errForbidden
+	}
+	return nil
 }

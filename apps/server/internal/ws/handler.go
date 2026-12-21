@@ -25,6 +25,10 @@ import (
 // Options ajusta o WebSocket.
 type Options struct {
 	JoinTimeout time.Duration
+	// PingInterval > 0 liga o keepalive: quem não responder ao ping em
+	// PingTimeout é desconectado (e sai da sala).
+	PingInterval time.Duration
+	PingTimeout  time.Duration
 }
 
 const readLimit = 16 * 1024
@@ -100,6 +104,12 @@ func Handler(mgr *room.Manager, ids *identity.Store, cfg config.Config, opts Opt
 		leave := func() { leaveOnce.Do(sess.Leave) }
 		defer leave()
 
+		if opts.PingInterval > 0 {
+			pingCtx, stopPing := context.WithCancel(ctx)
+			defer stopPing()
+			go keepalive(pingCtx, c, cn, opts)
+		}
+
 		limiter := rate.NewLimiter(20, 40)
 		for {
 			var env protocol.Envelope
@@ -115,4 +125,27 @@ func Handler(mgr *room.Manager, ids *identity.Store, cfg config.Config, opts Opt
 			}
 		}
 	})
+}
+
+// keepalive pinga o cliente periodicamente e derruba a conexão se ele não
+// responder: proxies (Railway, Cloudflare) escondem quedas silenciosas.
+func keepalive(ctx context.Context, c *websocket.Conn, cn *conn, opts Options) {
+	t := time.NewTicker(opts.PingInterval)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			pctx, cancel := context.WithTimeout(ctx, opts.PingTimeout)
+			err := c.Ping(pctx)
+			cancel()
+			if err != nil {
+				if ctx.Err() == nil {
+					cn.abort()
+				}
+				return
+			}
+		}
+	}
 }

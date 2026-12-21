@@ -23,7 +23,7 @@ func newEnv(t *testing.T) *env {
 	s := NewFakeStore()
 	c := clockwork.NewFakeClock()
 	return &env{store: s, clock: c, mgr: NewManager(s, c, Options{
-		EmptyGrace: 60 * time.Second, PasswordAttempts: 5, PasswordWindow: 5 * time.Minute,
+		EmptyGrace: 60 * time.Second, PasswordAttempts: 5, IPPasswordAttempts: 20, PasswordWindow: 5 * time.Minute,
 	})}
 }
 
@@ -293,5 +293,77 @@ func TestShutdownStopsTimers(t *testing.T) {
 	e.mgr.LobbyCreated(l)
 	e.mgr.Shutdown()
 	e.clock.Advance(61 * time.Second)
+	never(t, func() bool { return e.store.IsDeleted("SALA0001") })
+}
+
+func TestPasswordChangeSparesReconnectWithinGrace(t *testing.T) {
+	e := newEnv(t)
+	owner, b, c := newDev(), newDev(), newDev()
+	e.store.AddLobby("SALA0001", owner, 15, "")
+	so, _ := e.mustJoin(t, "SALA0001", owner)
+	sb, _ := e.mustJoin(t, "SALA0001", b)
+	sc, _ := e.mustJoin(t, "SALA0001", c)
+	pw := "nova"
+	if err := so.Handle(context.Background(), protocol.Make(protocol.TypeSetPassword, protocol.SetPasswordRequest{Password: &pw})); err != nil {
+		t.Fatal(err)
+	}
+
+	// B cai e volta dentro da tolerância: entra sem a senha nova.
+	sb.Leave()
+	e.clock.Advance(30 * time.Second)
+	e.mustJoin(t, "SALA0001", b)
+
+	// C cai e só volta depois da tolerância: precisa da senha.
+	sc.Leave()
+	e.clock.Advance(61 * time.Second)
+	_, _, err := e.join(t, "SALA0001", c)
+	wantErr(t, err, protocol.ErrPasswordRequired)
+}
+
+func TestPasswordRateLimitPerIPAcrossDevices(t *testing.T) {
+	e := newEnv(t)
+	owner := newDev()
+	e.store.AddLobby("SALA0001", owner, 15, "segredo")
+	e.mustJoin(t, "SALA0001", owner, withPassword("segredo"))
+	// Trocar de token a cada tentativa não escapa do limite por IP.
+	for i := 0; i < 20; i++ {
+		_, _, err := e.join(t, "SALA0001", newDev(), withIP("203.0.113.77"), withPassword("errada"))
+		wantErr(t, err, protocol.ErrWrongPassword)
+	}
+	_, _, err := e.join(t, "SALA0001", newDev(), withIP("203.0.113.77"), withPassword("segredo"))
+	wantErr(t, err, protocol.ErrRateLimited)
+	// Outro IP continua entrando.
+	e.mustJoin(t, "SALA0001", newDev(), withIP("203.0.113.78"), withPassword("segredo"))
+}
+
+func TestPasswordFailuresPruned(t *testing.T) {
+	e := newEnv(t)
+	owner := newDev()
+	e.store.AddLobby("SALA0001", owner, 15, "segredo")
+	e.mustJoin(t, "SALA0001", owner, withPassword("segredo"))
+	for i := 0; i < 3; i++ {
+		e.join(t, "SALA0001", newDev(), withIP("203.0.113.90"), withPassword("errada"))
+	}
+	e.clock.Advance(6 * time.Minute)
+	e.join(t, "SALA0001", newDev(), withIP("203.0.113.91"), withPassword("errada"))
+	e.mgr.pwMu.Lock()
+	defer e.mgr.pwMu.Unlock()
+	if n := len(e.mgr.pwFails) + len(e.mgr.ipFails); n != 2 {
+		t.Fatalf("entradas de falha = %d, want 2 (só as do último IP)", n)
+	}
+}
+
+func TestRecoverSchedulesLiveLobbiesForDeletion(t *testing.T) {
+	e := newEnv(t)
+	owner := newDev()
+	e.store.AddLobby("SALA0001", owner, 15, "")
+	e.store.AddLobby("SALA0002", owner, 15, "")
+	if err := e.mgr.Recover(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	// Quem estava na SALA0001 reconecta dentro da tolerância: ela sobrevive.
+	e.mustJoin(t, "SALA0001", owner)
+	e.clock.Advance(61 * time.Second)
+	eventually(t, func() bool { return e.store.IsDeleted("SALA0002") })
 	never(t, func() bool { return e.store.IsDeleted("SALA0001") })
 }

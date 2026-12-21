@@ -180,3 +180,17 @@ func TestSelfTargetInvalid(t *testing.T) {
 	wantErr(t, handle(sa, protocol.TypeKick, target(newDev())), protocol.ErrInvalidRequest)
 	wantErr(t, handle(sa, protocol.TypeKick, protocol.TargetRequest{MemberID: "lixo"}), protocol.ErrInvalidRequest)
 }
+
+func TestNonOwnerSetPasswordDoesNotHash(t *testing.T) {
+	_, _, _, _, _, sb, _, _ := setup3(t)
+	calls := 0
+	orig := hashPassword
+	hashPassword = func(pw string) (string, error) { calls++; return orig(pw) }
+	t.Cleanup(func() { hashPassword = orig })
+
+	pw := "x"
+	wantErr(t, handle(sb, protocol.TypeSetPassword, protocol.SetPasswordRequest{Password: &pw}), protocol.ErrForbidden)
+	if calls != 0 {
+		t.Fatalf("não-dono gerou %d hashes argon2", calls)
+	}
+}

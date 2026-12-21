@@ -265,3 +265,15 @@ func never(t *testing.T, cond func() bool) {
 }
 
 func jsonUnmarshal(b []byte, v any) error { return json.Unmarshal(b, v) }
+
+func (f *FakeStore) ListLive(_ context.Context) ([]lobby.Lobby, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []lobby.Lobby
+	for _, l := range f.lobbies {
+		if !f.deleted[l.ID] {
+			out = append(out, *l)
+		}
+	}
+	return out, nil
+}
