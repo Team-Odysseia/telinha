@@ -86,3 +86,15 @@ test("outra aba não entra em loop", async ({ browser }) => {
   await expect(a.page.getByText("Você abriu esta sala em outra aba")).toBeVisible();
   await expect(tab2.locator('[data-member]', { hasText: "ana" })).toBeVisible();
 });
+
+test("F5 em sala com senha não pede a senha de novo", async ({ browser }) => {
+  const a = await person(browser);
+  const b = await person(browser);
+  const url = await createRoom(a.page, "Recarrega", "ana", "segredo");
+  await joinRoom(b.page, url, "bia", "segredo");
+  await expect(b.page.locator('[data-member]', { hasText: "bia" })).toBeVisible();
+
+  await b.page.reload();
+  await expect(b.page.locator('[data-member]', { hasText: "bia" })).toContainText("(você)");
+  await expect(b.page.locator('input[name="password"]')).toHaveCount(0);
+});

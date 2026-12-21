@@ -40,7 +40,8 @@ func NewRouter(deps Deps) http.Handler {
 		_, _ = w.Write([]byte("ok"))
 	})
 	if deps.Lobbies != nil {
-		api := &lobbyAPI{deps: deps, createLimit: newIPLimiter(rate.Every(12*time.Second), 5)}
+		n := max(deps.Config.LobbyCreateLimit, 1)
+		api := &lobbyAPI{deps: deps, createLimit: newIPLimiter(rate.Every(time.Minute/time.Duration(n)), n)}
 		r.Post("/api/lobbies", api.create)
 		r.Get("/api/lobbies/{code}", api.get)
 	}

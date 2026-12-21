@@ -15,6 +15,8 @@ export interface RoomSocketOptions {
   password?: string;
   WebSocketImpl?: typeof WebSocket;
   backoffMs?: number[];
+  /** Tentativas sem nunca ter entrado antes de desistir (servidor fora, WS bloqueado…). */
+  maxPreJoinAttempts?: number;
 }
 
 const CLOSE_JOIN_FAILED = 4001;
@@ -29,6 +31,8 @@ export class RoomSocket {
   private ws: WebSocket | null = null;
   private attempt = 0;
   private joined = false;
+  private gotState = false; // a conexão atual já recebeu room_state?
+  private preJoinFailures = 0;
   private ended = false;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private pendingError: ProtoError | null = null;
@@ -61,6 +65,7 @@ export class RoomSocket {
     this.ws = ws;
     this.pendingError = null;
     this.pendingRemoved = null;
+    this.gotState = false;
 
     ws.onopen = () => {
       const join: JoinRequest = {
@@ -81,11 +86,12 @@ export class RoomSocket {
       }
       if (env.type === "room_state") {
         this.joined = true;
+        this.gotState = true;
         this.attempt = 0;
         // Reconexões dentro da tolerância dispensam a senha; não a reenviamos.
         this.password = undefined;
         this.setStatus("open");
-      } else if (env.type === "error" && !this.joined) {
+      } else if (env.type === "error" && !this.gotState) {
         this.pendingError = env.payload as ProtoError;
       } else if (env.type === "removed") {
         this.pendingRemoved = (env.payload as Removed).reason;
@@ -102,6 +108,8 @@ export class RoomSocket {
         this.finish({ kind: "removed", reason: this.pendingRemoved ?? ev.reason });
       } else if (ev.code === CLOSE_JOIN_FAILED) {
         this.finish({ kind: "join_failed", error: { code: ev.reason || "internal", message: "" } });
+      } else if (!this.joined && ++this.preJoinFailures >= (this.opts.maxPreJoinAttempts ?? 5)) {
+        this.finish({ kind: "join_failed", error: { code: "network", message: "" } });
       } else {
         this.scheduleReconnect();
       }

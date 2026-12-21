@@ -27,6 +27,7 @@ export default defineConfig({
         DATABASE_URL: "postgres://telinha:telinha@localhost:5432/telinha?sslmode=disable",
         ALLOWED_ORIGINS: "http://localhost:5173",
         LOBBY_EMPTY_GRACE: "2s",
+        LOBBY_CREATE_LIMIT: "1000",
       },
     },
     {

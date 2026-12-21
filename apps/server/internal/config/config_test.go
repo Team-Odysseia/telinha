@@ -17,6 +17,9 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.DefaultMaxMembers != 15 {
 		t.Errorf("DefaultMaxMembers = %d, want 15", cfg.DefaultMaxMembers)
 	}
+	if cfg.LobbyCreateLimit != 5 {
+		t.Errorf("LobbyCreateLimit = %d, want 5", cfg.LobbyCreateLimit)
+	}
 	if cfg.LobbyEmptyGrace != 60*time.Second {
 		t.Errorf("LobbyEmptyGrace = %v, want 60s", cfg.LobbyEmptyGrace)
 	}

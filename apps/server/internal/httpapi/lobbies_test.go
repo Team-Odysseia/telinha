@@ -45,7 +45,7 @@ func newAPIEnv(t *testing.T) *apiEnv {
 		Identity: identity.NewStore(pool),
 		Lobbies:  lobby.NewPgStore(pool),
 		Rooms:    rooms,
-		Config:   config.Config{DefaultMaxMembers: 15, AllowedOrigins: []string{"http://localhost:5173"}},
+		Config:   config.Config{DefaultMaxMembers: 15, LobbyCreateLimit: 5, AllowedOrigins: []string{"http://localhost:5173"}},
 	})
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)

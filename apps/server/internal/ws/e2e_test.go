@@ -35,7 +35,7 @@ func newServer(t *testing.T) *httptest.Server {
 func newServerWith(t *testing.T, opts ws.Options) *httptest.Server {
 	t.Helper()
 	pool := testutil.NewPool(t)
-	cfg := config.Config{DefaultMaxMembers: 15, LobbyEmptyGrace: 200 * time.Millisecond}
+	cfg := config.Config{DefaultMaxMembers: 15, LobbyCreateLimit: 100, LobbyEmptyGrace: 200 * time.Millisecond}
 	lobbies := lobby.NewPgStore(pool)
 	ids := identity.NewStore(pool)
 	mgr := room.NewManager(lobbies, clockwork.NewRealClock(), room.Options{

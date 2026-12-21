@@ -31,6 +31,8 @@ export const useRoomStore = defineStore("room", () => {
   const end = ref<EndInfo | null>(null);
   const joinError = ref<string | null>(null);
   let socket: RoomSocket | null = null;
+  // Cada open()/leave() invalida continuações assíncronas anteriores.
+  let openGen = 0;
   // Senha de quem acabou de criar a sala: só em memória, usada uma vez.
   let pending: { code: string; password: string } | null = null;
 
@@ -90,6 +92,10 @@ export const useRoomStore = defineStore("room", () => {
 
   function onEnd(r: EndReason) {
     socket = null;
+    phaseFromEnd(r);
+  }
+
+  function phaseFromEnd(r: EndReason) {
     if (r.kind === "closed_by_user") {
       phase.value = "idle";
       return;
@@ -106,11 +112,18 @@ export const useRoomStore = defineStore("room", () => {
     }
     const err = r.error;
     switch (err.code) {
-      case "wrong_password":
       case "password_required":
+        // Pedido normal de senha (ex.: voltou depois da tolerância): sem mensagem de erro.
+        joinError.value = null;
+        phase.value = "need_password";
+        return;
+      case "wrong_password":
         joinError.value = err.message || "Senha incorreta.";
         phase.value = "need_password";
         return;
+      case "network":
+        end.value = ended("Não foi possível conectar à sala", "Verifique sua conexão e tente de novo.", true);
+        break;
       case "rate_limited":
         joinError.value = "Muitas tentativas, espere alguns minutos";
         phase.value = "need_password";
@@ -136,13 +149,16 @@ export const useRoomStore = defineStore("room", () => {
 
   async function open(c: string, factory: SocketFactory = defaultFactory) {
     leave();
+    const gen = ++openGen;
     code.value = c;
     phase.value = "loading";
     end.value = null;
     joinError.value = null;
+    let pv: LobbyPreview;
     try {
-      preview.value = await getLobby(c);
+      pv = await getLobby(c);
     } catch (e) {
+      if (gen !== openGen) return;
       if (e instanceof ApiError && e.code === "lobby_not_found") {
         end.value = ended("Essa sala não existe mais", "Salas vazias são apagadas depois de um minuto.");
       } else {
@@ -151,11 +167,14 @@ export const useRoomStore = defineStore("room", () => {
       phase.value = "ended";
       return;
     }
+    if (gen !== openGen) return; // saiu ou abriu outra sala enquanto carregava
+    preview.value = pv;
     const nick = getNickname();
     const pw = pending?.code === c ? pending.password : undefined;
     pending = null;
+    // Com nickname salvo, tenta entrar direto: num F5 dentro da tolerância o
+    // servidor dispensa a senha; se ela for necessária, vem password_required.
     if (!nick) phase.value = "need_nickname";
-    else if (preview.value.hasPassword && pw === undefined) phase.value = "need_password";
     else join(nick, pw, factory);
   }
 
@@ -163,17 +182,27 @@ export const useRoomStore = defineStore("room", () => {
     setNickname(nickname);
     joinError.value = null;
     phase.value = "joining";
+    const prev = socket;
+    socket = null;
+    prev?.close();
     const s = factory({ code: code.value, nickname: nickname.trim(), password });
     socket = s;
-    s.onEnvelope(apply);
-    s.onStatus((st) => (status.value = st));
-    s.onEnd(onEnd);
+    // Eventos de uma conexão que não é mais a atual são ignorados.
+    s.onEnvelope((e) => s === socket && apply(e));
+    s.onStatus((st) => {
+      if (s === socket) status.value = st;
+    });
+    s.onEnd((r) => {
+      if (s === socket) onEnd(r);
+    });
     s.connect();
   }
 
   function leave() {
-    socket?.close();
+    openGen++;
+    const s = socket;
     socket = null;
+    s?.close();
     lobby.value = null;
     you.value = null;
     members.value = [];

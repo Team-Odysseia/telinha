@@ -78,12 +78,19 @@ describe("room store", () => {
     expect(s.end?.title).toBe("Essa sala não existe mais");
   });
 
-  it("open de sala com senha pede a senha", async () => {
+  it("F5 em sala com senha tenta entrar sem senha antes de pedir", async () => {
     localStorage.setItem("telinha.nickname", "ana");
     vi.mocked(getLobby).mockResolvedValue({ code: "ABCD2345", name: "Sala", hasPassword: true });
     const s = useRoomStore();
-    await s.open("ABCD2345");
+    await s.open("ABCD2345", factory);
+    expect(s.phase).toBe("joining");
+    last().open();
+    expect((last().sent[0] as { payload: object }).payload).not.toHaveProperty("password");
+    // Fora da tolerância o servidor pede a senha: aí sim o formulário aparece, sem erro.
+    last().message("error", { code: "password_required", message: "Essa sala tem senha." });
+    last().serverClose(4001, "password_required");
     expect(s.phase).toBe("need_password");
+    expect(s.joinError).toBeNull();
   });
 
   it("quem criou a sala com senha entra direto, sem redigitar", async () => {
@@ -95,6 +102,60 @@ describe("room store", () => {
     expect(s.phase).toBe("joining");
     last().open();
     expect(last().sent[0]).toMatchObject({ type: "join", payload: { password: "segredo" } });
+  });
+
+  it("sair enquanto a sala carrega não deixa conexão fantasma", async () => {
+    localStorage.setItem("telinha.nickname", "ana");
+    let resolve!: (v: { code: string; name: string; hasPassword: boolean }) => void;
+    vi.mocked(getLobby).mockReturnValue(new Promise((r) => (resolve = r)));
+    const s = useRoomStore();
+    const p = s.open("ABCD2345", factory);
+    s.leave();
+    resolve({ code: "ABCD2345", name: "Sala", hasPassword: false });
+    await p;
+    expect(FakeWebSocket.instances).toHaveLength(0);
+  });
+
+  it("dois open() sobrepostos abrem uma conexão só", async () => {
+    localStorage.setItem("telinha.nickname", "ana");
+    const resolvers: ((v: { code: string; name: string; hasPassword: boolean }) => void)[] = [];
+    vi.mocked(getLobby).mockImplementation(() => new Promise((r) => resolvers.push(r)));
+    const s = useRoomStore();
+    const p1 = s.open("ABCD2345", factory);
+    const p2 = s.open("ABCD2345", factory);
+    resolvers[1]!({ code: "ABCD2345", name: "Nova", hasPassword: false });
+    resolvers[0]!({ code: "ABCD2345", name: "Velha", hasPassword: false });
+    await Promise.all([p1, p2]);
+    expect(FakeWebSocket.instances).toHaveLength(1);
+    expect(s.preview?.name).toBe("Nova");
+  });
+
+  it("eventos de uma conexão antiga não afetam a atual", async () => {
+    const s = useRoomStore();
+    s.code = "ABCD2345";
+    s.join("ana", undefined, factory);
+    const old = last();
+    s.join("ana", undefined, factory);
+    expect(old.readyState).toBe(3); // a antiga foi fechada
+    last().open();
+    last().message("room_state", { lobby, you: "a", members: [A] });
+    old.message("removed", { reason: "replaced" });
+    old.serverClose(4002, "replaced");
+    expect(s.phase).toBe("in_room");
+  });
+
+  it("falha de conexão antes de entrar termina com aviso", () => {
+    const s = useRoomStore();
+    s.code = "ABCD2345";
+    s.join("ana", undefined, factory);
+    vi.useFakeTimers();
+    for (let i = 0; i < 6; i++) {
+      last().serverClose(1006);
+      vi.advanceTimersByTime(20_000);
+    }
+    vi.useRealTimers();
+    expect(s.phase).toBe("ended");
+    expect(s.end).toMatchObject({ title: "Não foi possível conectar à sala", canRetry: true });
   });
 
   it("open sem nickname pede o nickname", async () => {

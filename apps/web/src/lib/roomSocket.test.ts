@@ -115,4 +115,28 @@ describe("RoomSocket", () => {
     last().message("member_joined", {});
     expect(got).toEqual(["room_state", "member_joined"]);
   });
+
+  it("desiste depois de várias falhas antes de entrar", () => {
+    const { ends } = make();
+    for (let i = 0; i < 5; i++) {
+      last().serverClose(1006);
+      vi.advanceTimersByTime(20_000);
+    }
+    expect(ends).toEqual([{ kind: "join_failed", error: { code: "network", message: "" } }]);
+    const n = FakeWebSocket.instances.length;
+    vi.advanceTimersByTime(60_000);
+    expect(FakeWebSocket.instances).toHaveLength(n);
+  });
+
+  it("erro de entrada numa reconexão chega com a mensagem do servidor", () => {
+    const { ends } = make();
+    last().open();
+    last().message("room_state", roomState);
+    last().serverClose(1006);
+    vi.advanceTimersByTime(1000);
+    last().open();
+    last().message("error", { code: "password_required", message: "Essa sala tem senha." });
+    last().serverClose(4001, "password_required");
+    expect(ends).toEqual([{ kind: "join_failed", error: { code: "password_required", message: "Essa sala tem senha." } }]);
+  });
 });
