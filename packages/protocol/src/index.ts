@@ -403,6 +403,10 @@ export interface StreamStart {
   offer: string;
   videoMid: string;
   audioMid?: string;
+  /**
+   * LobbyCode: sala em que o app transmite (o navegador pode estar em várias).
+   */
+  lobbyCode?: string;
 }
 /**
  * StreamAnswer devolve a resposta SDP da Cloudflare ao publicador.

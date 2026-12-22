@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/google/uuid"
 	"github.com/jonboulle/clockwork"
 
 	"github.com/Team-Odysseia/telinha/apps/server/internal/apps"
@@ -206,5 +208,35 @@ func TestUnpairClosesApp(t *testing.T) {
 	readUntil(t, app2, protocol.TypeError, &e)
 	if e.Code != protocol.ErrUnauthorized {
 		t.Fatalf("credencial antiga = %+v", e)
+	}
+}
+
+type brokenStore struct{ apps.Store }
+
+func (brokenStore) Resolve(context.Context, string) (uuid.UUID, error) {
+	return uuid.Nil, errors.New("banco fora do ar")
+}
+
+// Revisão: um erro passageiro do banco não pode desparear o app.
+func TestAppTransientErrorDoesNotUnpair(t *testing.T) {
+	hub := apps.NewHub(brokenStore{}, apps.NewPairing(clockwork.NewRealClock()))
+	defer hub.Close()
+	srv := httptest.NewServer(ws.AppHandler(hub, ws.Options{JoinTimeout: time.Second}))
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	c, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.CloseNow()
+	send(t, c, protocol.TypeAppHello, protocol.AppHello{Token: "qualquer"})
+	var e protocol.Error
+	readUntil(t, c, protocol.TypeError, &e)
+	if e.Code == protocol.ErrUnauthorized {
+		t.Fatalf("erro = %+v", e)
+	}
+	if st := closeStatus(t, c); st == 4003 {
+		t.Fatal("fechou como despareado")
 	}
 }

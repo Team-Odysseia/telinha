@@ -3,6 +3,8 @@ package ws
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -42,6 +44,13 @@ func AppHandler(hub *apps.Hub, opts Options) http.Handler {
 			return
 		}
 		id, err := hub.Resolve(ctx, hello.Token)
+		if err != nil && !errors.Is(err, apps.ErrUnknownToken) {
+			// Falha passageira (banco): o app tenta de novo sem perder o pareamento.
+			slog.Error("resolvendo credencial do app", "err", err)
+			cn.Send(protocol.Make(protocol.TypeError, protocol.NewError(protocol.ErrInternal, "Erro no servidor, tentando de novo.")))
+			cn.closeWith(websocket.StatusTryAgainLater, protocol.ErrInternal)
+			return
+		}
 		if err != nil {
 			cn.Send(protocol.Make(protocol.TypeError, protocol.NewError(protocol.ErrUnauthorized, "Este app não está pareado. Pareie de novo pelo site.")))
 			cn.closeWith(statusUnauthorized, protocol.ErrUnauthorized)

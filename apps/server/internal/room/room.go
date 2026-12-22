@@ -248,6 +248,10 @@ func (r *Room) setOwnerLocked(newOwner uuid.UUID) {
 	o := newOwner
 	r.lobby.OwnerDeviceID = &o
 	r.broadcast(protocol.Make(protocol.TypeOwnerChanged, protocol.OwnerChanged{MemberID: newOwner.String()}), uuid.Nil)
+	r.changedLocked(newOwner) // canShare depende de ser dono
+	if prev != nil {
+		r.changedLocked(*prev)
+	}
 	if prev != nil {
 		if pm := r.members[*prev]; pm != nil {
 			r.broadcastMember(protocol.TypeMemberUpdated, pm, uuid.Nil)

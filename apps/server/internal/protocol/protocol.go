@@ -200,6 +200,8 @@ type StreamStart struct {
 	Offer    string `json:"offer"`
 	VideoMid string `json:"videoMid"`
 	AudioMid string `json:"audioMid,omitempty"`
+	// LobbyCode: sala em que o app transmite (o navegador pode estar em várias).
+	LobbyCode string `json:"lobbyCode,omitempty"`
 }
 
 // StreamAnswer devolve a resposta SDP da Cloudflare ao publicador.

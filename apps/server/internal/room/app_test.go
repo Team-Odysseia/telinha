@@ -242,3 +242,71 @@ func TestIdleWarningGoesToApp(t *testing.T) {
 	x.e.clock.Advance(time.Minute)
 	eventually(t, func() bool { return app.Count(protocol.TypeStreamIdleWarning) == 1 })
 }
+
+// Revisão: o mesmo dispositivo em duas salas (duas abas).
+func twoRooms(t *testing.T) (*trio, *Session, *FakeConn) {
+	t.Helper()
+	x, _ := newAppTrio(t)
+	x.e.store.AddLobby("SALA0002", x.c, 15, "")
+	x.e.clock.Advance(time.Second)
+	s2, c2 := x.e.mustJoin(t, "SALA0002", x.b)
+	return x, s2, c2
+}
+
+func TestAppStartRoutesByLobbyCode(t *testing.T) {
+	x, _, c2 := twoRooms(t)
+	app := &FakeConn{}
+	for _, code := range []string{"SALA0001", "SALA0002"} {
+		if err := appMedia(x.e.mgr, x.b, app, protocol.TypeStreamStart, protocol.StreamStart{Offer: "O", VideoMid: "0", LobbyCode: code}); err != nil {
+			t.Fatalf("%s: %v", code, err)
+		}
+		if err := appMedia(x.e.mgr, x.b, app, protocol.TypeStreamReady, nil); err != nil {
+			t.Fatalf("ready %s: %v", code, err)
+		}
+		if code == "SALA0001" {
+			if x.ca.Count(protocol.TypeStreamStarted) != 1 {
+				t.Fatal("deveria transmitir na SALA0001")
+			}
+			if err := appMedia(x.e.mgr, x.b, app, protocol.TypeStreamStop, nil); err != nil {
+				t.Fatalf("stop: %v", err)
+			}
+		}
+	}
+	if c2.Count(protocol.TypeStreamStarted) != 1 || x.ca.Count(protocol.TypeStreamStarted) != 1 {
+		t.Fatalf("started: sala1=%d sala2=%d", x.ca.Count(protocol.TypeStreamStarted), c2.Count(protocol.TypeStreamStarted))
+	}
+}
+
+func TestAppDisconnectedFindsStreamInAnyRoom(t *testing.T) {
+	for i := 0; i < 10; i++ {
+		x, _, c2 := twoRooms(t)
+		app := &FakeConn{}
+		_ = appMedia(x.e.mgr, x.b, app, protocol.TypeStreamStart, protocol.StreamStart{Offer: "O", VideoMid: "0", LobbyCode: "SALA0001"})
+		_ = appMedia(x.e.mgr, x.b, app, protocol.TypeStreamReady, nil)
+		x.e.mgr.AppDisconnected(x.b, app)
+		if x.ca.Count(protocol.TypeStreamEnded) != 1 {
+			t.Fatalf("rodada %d: a transmissão da SALA0001 deveria acabar", i)
+		}
+		_ = c2
+	}
+}
+
+func TestPresenceOfMostRecentRoom(t *testing.T) {
+	for i := 0; i < 10; i++ {
+		x, _, _ := twoRooms(t)
+		if p := x.e.mgr.PresenceOf(x.b); p == nil || p.Code != "SALA0002" {
+			t.Fatalf("rodada %d: PresenceOf = %+v", i, p)
+		}
+	}
+}
+
+func TestChangedOnOwnerChange(t *testing.T) {
+	x, apps := newAppTrio(t)
+	na, nb := apps.Changes(x.a), apps.Changes(x.b)
+	if err := handle(x.sa, protocol.TypeTransferOwner, target(x.b)); err != nil {
+		t.Fatal(err)
+	}
+	if apps.Changes(x.a) == na || apps.Changes(x.b) == nb {
+		t.Fatal("trocar o dono deveria avisar o antigo e o novo")
+	}
+}

@@ -2,6 +2,7 @@ package room
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
 
 	"github.com/google/uuid"
@@ -76,38 +77,97 @@ func (s *Session) handleAppRequest(ctx context.Context, env protocol.Envelope) *
 	return nil
 }
 
-// sessionOf acha a presença ativa do dispositivo em alguma sala.
-func (m *Manager) sessionOf(id uuid.UUID) (*Room, *Session) {
+type presence struct {
+	r *Room
+	s *Session
+	m *member
+}
+
+// presencesOf lista as salas em que o dispositivo está (pode ter várias abas).
+func (m *Manager) presencesOf(id uuid.UUID) []presence {
 	m.mu.Lock()
 	rooms := make([]*Room, 0, len(m.rooms))
 	for _, r := range m.rooms {
 		rooms = append(rooms, r)
 	}
 	m.mu.Unlock()
+	var out []presence
 	for _, r := range rooms {
 		r.mu.Lock()
-		mem := r.members[id]
+		if mem := r.members[id]; mem != nil {
+			out = append(out, presence{r, mem.session, mem})
+		}
 		r.mu.Unlock()
-		if mem != nil {
-			return r, mem.session
+	}
+	return out
+}
+
+// sessionOf escolhe a sala em que o dispositivo entrou por último.
+func (m *Manager) sessionOf(id uuid.UUID) (*Room, *Session) {
+	var best *presence
+	for _, p := range m.presencesOf(id) {
+		if best == nil || p.m.joinedAt.After(best.m.joinedAt) {
+			b := p
+			best = &b
+		}
+	}
+	if best == nil {
+		return nil, nil
+	}
+	return best.r, best.s
+}
+
+// sessionIn acha a presença do dispositivo na sala de código code.
+func (m *Manager) sessionIn(id uuid.UUID, code string) (*Room, *Session) {
+	for _, p := range m.presencesOf(id) {
+		if p.r.lobby.Code == code {
+			return p.r, p.s
+		}
+	}
+	return nil, nil
+}
+
+// publishedBy acha a sala em que a conexão out publica a transmissão de id.
+func (m *Manager) publishedBy(id uuid.UUID, out Conn) (*Room, *Session) {
+	for _, p := range m.presencesOf(id) {
+		p.r.mu.Lock()
+		st := p.r.byOwner[id]
+		mine := st != nil && st.pub == out
+		p.r.mu.Unlock()
+		if mine {
+			return p.r, p.s
 		}
 	}
 	return nil, nil
 }
 
 // AppMedia trata uma mensagem de transmissão vinda do app pareado ao
-// dispositivo id: ela vale na sala em que o navegador está.
+// dispositivo id. stream_start vai para a sala pedida (lobbyCode) ou, sem
+// ela, para a última em que o navegador entrou.
 func (m *Manager) AppMedia(ctx context.Context, id uuid.UUID, out Conn, env protocol.Envelope) *protocol.Error {
 	ref := protocol.RefPublish
 	if env.Type == protocol.TypeICERequest {
 		ref = protocol.RefICE
 	}
+	var s *Session
 	switch env.Type {
-	case protocol.TypeICERequest, protocol.TypeStreamStart, protocol.TypeStreamReady, protocol.TypeStreamStop:
+	case protocol.TypeICERequest:
+		_, s = m.sessionOf(id)
+	case protocol.TypeStreamStart:
+		var req protocol.StreamStart
+		_ = json.Unmarshal(env.Payload, &req)
+		if req.LobbyCode != "" {
+			_, s = m.sessionIn(id, req.LobbyCode)
+		} else {
+			_, s = m.sessionOf(id)
+		}
+	case protocol.TypeStreamReady, protocol.TypeStreamStop:
+		if _, s = m.publishedBy(id, out); s == nil {
+			return errStreamNotFound.WithRef(protocol.RefPublish)
+		}
 	default:
 		return errInvalid
 	}
-	_, s := m.sessionOf(id)
 	if s == nil {
 		return errNotInLobby.WithRef(ref)
 	}
@@ -141,22 +201,20 @@ func (m *Manager) PresenceOf(id uuid.UUID) *protocol.AppLobby {
 	}
 }
 
-// NotifyAppStatus avisa o navegador do dispositivo que o app conectou ou caiu.
+// NotifyAppStatus avisa as abas do dispositivo que o app conectou ou caiu.
 func (m *Manager) NotifyAppStatus(id uuid.UUID, online bool) {
-	r, s := m.sessionOf(id)
-	if r == nil {
-		return
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if mem := r.activeLocked(s); mem != nil {
-		mem.conn.Send(protocol.Make(protocol.TypeAppStatus, protocol.AppStatus{Online: online}))
+	for _, p := range m.presencesOf(id) {
+		p.r.mu.Lock()
+		if mem := p.r.activeLocked(p.s); mem != nil {
+			mem.conn.Send(protocol.Make(protocol.TypeAppStatus, protocol.AppStatus{Online: online}))
+		}
+		p.r.mu.Unlock()
 	}
 }
 
 // AppDisconnected encerra a transmissão que a conexão out publicava.
 func (m *Manager) AppDisconnected(id uuid.UUID, out Conn) {
-	r, _ := m.sessionOf(id)
+	r, _ := m.publishedBy(id, out)
 	if r == nil {
 		return
 	}
