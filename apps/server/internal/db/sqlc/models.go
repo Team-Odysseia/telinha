@@ -56,3 +56,17 @@ type LobbySharePermission struct {
 	GrantedBy uuid.UUID
 	CreatedAt pgtype.Timestamptz
 }
+
+type Setting struct {
+	Key       string
+	Value     []byte
+	UpdatedAt pgtype.Timestamptz
+}
+
+type UsagePeriod struct {
+	PeriodStart pgtype.Date
+	EgressBytes int64
+	Locked      bool
+	Override    bool
+	LockedAt    pgtype.Timestamptz
+}
