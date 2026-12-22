@@ -78,7 +78,7 @@ func run() error {
 	}
 	live := usage.NewLive(settings)
 	budget := usage.NewBudget(usageStore, clock, func() usage.Limits {
-		return usage.Limits{LockBytes: int64(live.Get().LockGB) * usage.GB}
+		return usage.Limits{LockBytes: int64(live.Get().LockGB) * usage.GB, FreeBytes: int64(cfg.BudgetFreeGB) * usage.GB}
 	})
 	if err := budget.Load(ctx); err != nil {
 		return fmt.Errorf("carregando consumo: %w", err)

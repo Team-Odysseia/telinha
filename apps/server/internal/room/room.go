@@ -19,6 +19,7 @@ type member struct {
 	id       uuid.UUID
 	nickname string
 	joinedAt time.Time
+	seq      uint64 // ordem de entrada, desempata joinedAt iguais
 	ip       netip.Addr
 	suspect  bool
 	conn     Conn
@@ -39,6 +40,7 @@ type Room struct {
 	graceTimer clockwork.Timer
 	graceGen   int
 	dead       bool
+	joinSeq    uint64
 }
 
 func newRoom(m *Manager, l lobby.Lobby, perms []uuid.UUID) *Room {
@@ -99,7 +101,12 @@ func (r *Room) sortedMembers() []*member {
 	for _, m := range r.members {
 		ms = append(ms, m)
 	}
-	sort.Slice(ms, func(i, j int) bool { return ms[i].joinedAt.Before(ms[j].joinedAt) })
+	sort.Slice(ms, func(i, j int) bool {
+		if !ms[i].joinedAt.Equal(ms[j].joinedAt) {
+			return ms[i].joinedAt.Before(ms[j].joinedAt)
+		}
+		return ms[i].seq < ms[j].seq
+	})
 	return ms
 }
 
@@ -158,9 +165,10 @@ func (r *Room) enter(p JoinParams, flagged bool) (*Session, *protocol.Error) {
 	nick = r.uniqueNickname(nick, p.DeviceID)
 
 	s := &Session{room: r, id: p.DeviceID}
-	m := &member{id: p.DeviceID, nickname: nick, joinedAt: r.mgr.clock.Now(), ip: p.IP, suspect: flagged, conn: p.Conn, session: s}
+	r.joinSeq++
+	m := &member{id: p.DeviceID, nickname: nick, joinedAt: r.mgr.clock.Now(), seq: r.joinSeq, ip: p.IP, suspect: flagged, conn: p.Conn, session: s}
 	if existing != nil {
-		m.joinedAt = existing.joinedAt
+		m.joinedAt, m.seq = existing.joinedAt, existing.seq
 		if st := r.byOwner[existing.id]; st != nil {
 			r.endStreamLocked(st, protocol.ReasonReplaced)
 		}

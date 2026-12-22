@@ -22,6 +22,7 @@ describe("AdminView", () => {
       if (auth !== "Bearer certo") return respond(401, { error: "unauthorized" });
       if (url.endsWith("/overview")) return respond(200, overview);
       if (url.endsWith("/bans")) return respond(200, []);
+      if (url.endsWith("/budget/unlock")) return respond(409, { error: "over_free_tier" });
       return respond(204);
     });
     vi.stubGlobal("fetch", fetchMock);
@@ -69,5 +70,14 @@ describe("AdminView", () => {
     await btn.trigger("click");
     await flushPromises();
     expect(fetchMock).toHaveBeenCalledWith("http://api/api/admin/rooms/SALA0001", expect.objectContaining({ method: "DELETE" }));
+  });
+
+  it("destravar acima do plano gratuito explica o motivo", async () => {
+    overview.usage.locked = true;
+    const w = await login("certo");
+    overview.usage.locked = false;
+    await w.findAll("button").find((b) => b.text() === "Destravar")!.trigger("click");
+    await flushPromises();
+    expect(w.text()).toContain("passou do plano gratuito");
   });
 });

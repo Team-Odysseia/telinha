@@ -58,6 +58,8 @@ type stream struct {
 type watch struct {
 	// Medição: bytes estimados, reportados pelo site e já somados ao orçamento.
 	estimated, reported, counted int64
+	readyAt, meteredAt           time.Time
+	rid                          string // camada que a Cloudflare está enviando
 
 	session  string
 	videoMid string
@@ -389,7 +391,7 @@ func (s *Session) watch(ctx context.Context, payload json.RawMessage) *protocol.
 		r.mu.Unlock()
 		return errInvalid.WithRef(ref)
 	}
-	w := &watch{layer: req.Layer}
+	w := &watch{layer: req.Layer, rid: rid}
 	st.watchers[s.id] = w
 	pubSession, hasAudio := st.session, st.hasAudio
 	r.mu.Unlock()
@@ -485,6 +487,8 @@ func (s *Session) watchAnswer(ctx context.Context, payload json.RawMessage) *pro
 		return errMediaUnavailable.WithRef(ref)
 	}
 	w.ready = true
+	w.readyAt = r.mgr.clock.Now()
+	w.meteredAt = w.readyAt
 	if m := r.activeLocked(s); m != nil {
 		m.conn.Send(protocol.Make(protocol.TypeWatchReady, protocol.StreamRef{StreamID: st.id}))
 	}
@@ -509,7 +513,8 @@ func (s *Session) setLayer(ctx context.Context, payload json.RawMessage) *protoc
 		r.mu.Unlock()
 		return errStreamNotFound.WithRef(ref)
 	}
-	if w.layer == req.Layer {
+	if w.rid == rid {
+		w.layer = req.Layer
 		r.mu.Unlock()
 		return nil
 	}
@@ -521,7 +526,7 @@ func (s *Session) setLayer(ctx context.Context, payload json.RawMessage) *protoc
 		return errMediaUnavailable.WithRef(ref)
 	}
 	r.mu.Lock()
-	w.layer = req.Layer
+	w.layer, w.rid = req.Layer, rid
 	r.mu.Unlock()
 	return nil
 }
@@ -653,21 +658,22 @@ func (m *Manager) effectiveRid(layer string) string {
 	return layerRid[layer]
 }
 
-func (m *Manager) meterLoop(t clockwork.Ticker, interval time.Duration) {
+func (m *Manager) meterLoop(t clockwork.Ticker) {
 	defer t.Stop()
 	for {
 		select {
 		case <-m.stopMeter:
 			return
 		case <-t.Chan():
-			m.meterTick(interval)
+			m.meterTick(m.clock.Now())
 		}
 	}
 }
 
 // meterTick soma o consumo estimado (ou reportado, se maior) de cada
-// assinatura pronta e trava tudo se a cota acabar.
-func (m *Manager) meterTick(interval time.Duration) {
+// assinatura pronta desde a última medição e trava tudo se a cota acabar.
+// A estimativa usa o tempo real decorrido e a camada que está sendo enviada.
+func (m *Manager) meterTick(now time.Time) {
 	m.mu.Lock()
 	rooms := make([]*Room, 0, len(m.rooms))
 	for _, r := range m.rooms {
@@ -675,7 +681,6 @@ func (m *Manager) meterTick(interval time.Duration) {
 	}
 	m.mu.Unlock()
 
-	secs := int64(interval / time.Second)
 	var delta int64
 	for _, r := range rooms {
 		r.mu.Lock()
@@ -685,13 +690,16 @@ func (m *Manager) meterTick(interval time.Duration) {
 					continue
 				}
 				rate := int64(rateHigh)
-				if m.effectiveRid(w.layer) == layerRid[protocol.LayerLow] {
+				if w.rid == layerRid[protocol.LayerLow] {
 					rate = rateLow
 				}
 				if st.hasAudio {
 					rate += rateAudio
 				}
-				w.estimated += rate * secs
+				if ms := now.Sub(w.meteredAt).Milliseconds(); ms > 0 {
+					w.estimated += rate * ms / 1000
+					w.meteredAt = now
+				}
 				c := max(w.estimated, w.reported)
 				delta += c - w.counted
 				w.counted = c
@@ -699,8 +707,59 @@ func (m *Manager) meterTick(interval time.Duration) {
 		}
 		r.mu.Unlock()
 	}
-	if delta > 0 && m.opts.Budget.Add(context.Background(), delta) {
+	m.addUsage(delta)
+}
+
+// meterAddTimeout limita a gravação do consumo, para o medidor nunca travar.
+const meterAddTimeout = 5 * time.Second
+
+func (m *Manager) addUsage(delta int64) {
+	if delta <= 0 || m.opts.Budget == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), meterAddTimeout)
+	defer cancel()
+	if m.opts.Budget.Add(ctx, delta) {
 		m.lockAll()
+	}
+}
+
+// ApplyQualityCap leva as assinaturas atuais para a camada que o teto de
+// qualidade permite (chamado quando o admin muda o teto).
+func (m *Manager) ApplyQualityCap(ctx context.Context) {
+	type job struct {
+		r       *Room
+		w       *watch
+		session string
+		mid     string
+		rid     string
+	}
+	var jobs []job
+	m.mu.Lock()
+	rooms := make([]*Room, 0, len(m.rooms))
+	for _, r := range m.rooms {
+		rooms = append(rooms, r)
+	}
+	m.mu.Unlock()
+	for _, r := range rooms {
+		r.mu.Lock()
+		for _, st := range r.streams {
+			for _, w := range st.watchers {
+				if rid := m.effectiveRid(w.layer); w.ready && !w.gone && rid != w.rid {
+					jobs = append(jobs, job{r, w, w.session, w.videoMid, rid})
+				}
+			}
+		}
+		r.mu.Unlock()
+	}
+	for _, j := range jobs {
+		if err := m.opts.Media.SetLayer(ctx, j.session, j.mid, j.rid); err != nil {
+			slog.Warn("falha ao aplicar o teto de qualidade", "err", err)
+			continue
+		}
+		j.r.mu.Lock()
+		j.w.rid = j.rid
+		j.r.mu.Unlock()
 	}
 }
 
@@ -732,8 +791,21 @@ func (s *Session) usageReport(payload json.RawMessage) *protocol.Error {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if _, w := r.watchLocked(s, req.StreamID); w != nil && req.Bytes > w.reported {
-		w.reported = req.Bytes
+	_, w := r.watchLocked(s, req.StreamID)
+	if w == nil || !w.ready {
+		return nil
+	}
+	// Teto plausível: o dobro da camada alta com áudio desde que ficou pronta,
+	// mais 30 s de folga. Um relatório acima disso é mentira ou erro.
+	secs := int64(r.mgr.clock.Since(w.readyAt)/time.Second) + 30
+	ceiling := secs * 2 * (rateHigh + rateAudio)
+	bytes := req.Bytes
+	if bytes > ceiling {
+		slog.Warn("relatório de consumo acima do plausível", "bytes", req.Bytes, "teto", ceiling)
+		bytes = ceiling
+	}
+	if bytes > w.reported {
+		w.reported = bytes
 	}
 	return nil
 }

@@ -29,12 +29,14 @@ type AdminRooms interface {
 	EjectDevice(id uuid.UUID)
 	EjectIP(ip netip.Addr)
 	LockAll()
+	ApplyQualityCap(ctx context.Context)
 }
 
 // AdminBudget é o que o painel usa do orçamento (implementado por *usage.Budget).
 type AdminBudget interface {
 	Snapshot() usage.Usage
 	SetLock(ctx context.Context, locked bool) error
+	Reevaluate(ctx context.Context) bool
 }
 
 // AdminBans é o que o painel usa dos bans globais (implementado por *lobby.PgStore).
@@ -66,15 +68,20 @@ type adminAPI struct {
 	secretHash [32]byte
 	clientIP   func(*http.Request) netip.Addr
 
-	mu    sync.Mutex
-	fails map[netip.Addr][]time.Time
+	mu     sync.Mutex
+	fails  map[netip.Addr][]time.Time
+	lastGC time.Time
 }
 
-func mountAdmin(r chi.Router, d *AdminDeps, clientIP func(*http.Request) netip.Addr) {
+func newAdminAPI(d *AdminDeps, clientIP func(*http.Request) netip.Addr) *adminAPI {
 	if d.Clock == nil {
 		d.Clock = clockwork.NewRealClock()
 	}
-	a := &adminAPI{d: d, secretHash: sha256.Sum256([]byte(d.Secret)), clientIP: clientIP, fails: map[netip.Addr][]time.Time{}}
+	return &adminAPI{d: d, secretHash: sha256.Sum256([]byte(d.Secret)), clientIP: clientIP, fails: map[netip.Addr][]time.Time{}}
+}
+
+func mountAdmin(r chi.Router, d *AdminDeps, clientIP func(*http.Request) netip.Addr) {
+	a := newAdminAPI(d, clientIP)
 	r.Route("/api/admin", func(r chi.Router) {
 		r.Use(a.auth)
 		r.Get("/overview", a.overview)
@@ -109,6 +116,12 @@ func (a *adminAPI) auth(next http.Handler) http.Handler {
 		ip := a.clientIP(r)
 		now := a.d.Clock.Now()
 		a.mu.Lock()
+		if now.Sub(a.lastGC) >= adminFailWindow {
+			for k := range a.fails {
+				a.recentFailures(k, now)
+			}
+			a.lastGC = now
+		}
 		blocked := len(a.recentFailures(ip, now)) >= adminMaxFailures
 		a.mu.Unlock()
 		if blocked {
@@ -202,12 +215,23 @@ func (a *adminAPI) putSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.d.Live.Set(s)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 15*time.Second)
+	defer cancel()
+	a.d.Rooms.ApplyQualityCap(ctx)
+	if a.d.Budget.Reevaluate(ctx) {
+		a.d.Rooms.LockAll()
+	}
 	writeJSON(w, http.StatusOK, s)
 }
 
 func (a *adminAPI) lock(locked bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if err := a.d.Budget.SetLock(r.Context(), locked); err != nil {
+		err := a.d.Budget.SetLock(r.Context(), locked)
+		if errors.Is(err, usage.ErrOverFreeTier) {
+			writeErr(w, http.StatusConflict, "over_free_tier")
+			return
+		}
+		if err != nil {
 			writeErr(w, http.StatusInternalServerError, "internal")
 			return
 		}

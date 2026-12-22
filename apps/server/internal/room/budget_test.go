@@ -37,6 +37,11 @@ func (b *fakeBudget) Adds() int    { b.mu.Lock(); defer b.mu.Unlock(); return b.
 
 func newBudgetTrio(t *testing.T, b *fakeBudget, qualityCap string) *trio {
 	t.Helper()
+	return newBudgetTrioCap(t, b, func() string { return qualityCap })
+}
+
+func newBudgetTrioCap(t *testing.T, b *fakeBudget, qualityCap func() string) *trio {
+	t.Helper()
 	x := newTrio(t)
 	x.e.mgr.Shutdown()
 	s := x.e.store
@@ -44,7 +49,7 @@ func newBudgetTrio(t *testing.T, b *fakeBudget, qualityCap string) *trio {
 	m := NewManager(s, c, Options{
 		EmptyGrace: 60 * time.Second, PasswordAttempts: 5, IPPasswordAttempts: 20, PasswordWindow: 5 * time.Minute,
 		Media: x.e.media, DevBrowserPublish: true, ReadyTimeout: 15 * time.Second,
-		Budget: b, MeterInterval: 10 * time.Second, QualityCap: func() string { return qualityCap },
+		Budget: b, MeterInterval: 10 * time.Second, QualityCap: qualityCap,
 		IdleWarn: time.Hour, IdleStop: 2 * time.Hour,
 	})
 	t.Cleanup(m.Shutdown)

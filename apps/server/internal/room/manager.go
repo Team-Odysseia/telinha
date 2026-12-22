@@ -108,7 +108,7 @@ func NewManager(store Store, clock clockwork.Clock, opts Options) *Manager {
 			interval = 10 * time.Second
 		}
 		ticker := clock.NewTicker(interval)
-		go m.meterLoop(ticker, interval)
+		go m.meterLoop(ticker)
 	}
 	return m
 }

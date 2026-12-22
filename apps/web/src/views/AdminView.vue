@@ -9,6 +9,7 @@ const loginError = ref<string | null>(null);
 const data = ref<AdminOverview | null>(null);
 const bans = ref<AdminBan[]>([]);
 const form = ref<AdminSettings | null>(null);
+const lockError = ref<string | null>(null);
 const banTarget = ref<{ member: AdminMember; reason: string; blockIp: boolean } | null>(null);
 let timer: ReturnType<typeof setInterval> | null = null;
 
@@ -52,6 +53,25 @@ async function act(fn: () => Promise<unknown>, ok: string) {
     await refresh();
   } catch {
     show("A ação falhou.", "error");
+  }
+}
+
+async function unlock() {
+  if (
+    !confirm(
+      "Liberar as transmissões? Se o consumo já passou da trava, a trava automática fica desligada até você salvar as configurações de novo. O limite do plano gratuito continua valendo.",
+    )
+  )
+    return;
+  lockError.value = null;
+  try {
+    await adminApi.unlock();
+    show("Transmissões liberadas");
+    await refresh();
+  } catch (e) {
+    if (e instanceof AdminError && e.status === 409) {
+      lockError.value = "O consumo já passou do plano gratuito: não dá para destravar até o mês virar.";
+    } else show("A ação falhou.", "error");
   }
 }
 
@@ -109,20 +129,21 @@ onBeforeUnmount(() => timer && clearInterval(timer));
         <p class="mt-3 text-sm text-muted">
           Projeção para o mês: <strong class="text-text">{{ gb(usage.projectedGB) }} GB</strong> · trava em {{ usage.lockGB }} GB ·
           aviso em {{ usage.warnPercent }}%
-          <span v-if="usage.override"> · destravado à mão neste mês</span>
+          <span v-if="usage.override"> · trava automática desligada (destravado à mão; salvar as configurações rearma)</span>
         </p>
         <p v-if="overWarn" class="mt-2 text-sm font-semibold text-danger">Acima do aviso</p>
         <div class="mt-4">
           <button
             v-if="usage.locked"
             class="rounded-lg bg-panel-2 px-4 py-2 text-sm hover:bg-line"
-            @click="act(adminApi.unlock, 'Transmissões liberadas')"
+            @click="unlock"
           >
             Destravar
           </button>
           <button v-else class="rounded-lg bg-danger px-4 py-2 text-sm font-semibold text-bg" @click="act(adminApi.lock, 'Transmissões travadas')">
             Travar agora
           </button>
+          <p v-if="lockError" class="mt-2 text-sm text-danger">{{ lockError }}</p>
         </div>
       </section>
 

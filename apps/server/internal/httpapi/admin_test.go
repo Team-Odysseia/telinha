@@ -21,12 +21,13 @@ import (
 )
 
 type fakeAdminRooms struct {
-	mu       sync.Mutex
-	snaps    []room.RoomSnapshot
-	deleted  []string
-	ejected  []uuid.UUID
-	ejectIPs []netip.Addr
-	locks    int
+	mu         sync.Mutex
+	snaps      []room.RoomSnapshot
+	deleted    []string
+	ejected    []uuid.UUID
+	ejectIPs   []netip.Addr
+	locks      int
+	capApplied int
 }
 
 func (f *fakeAdminRooms) Snapshot() []room.RoomSnapshot { return f.snaps }
@@ -39,16 +40,25 @@ func (f *fakeAdminRooms) DeleteRoom(_ context.Context, code string) error {
 	f.deleted = append(f.deleted, code)
 	return nil
 }
-func (f *fakeAdminRooms) EjectDevice(id uuid.UUID) { f.ejected = append(f.ejected, id) }
-func (f *fakeAdminRooms) EjectIP(ip netip.Addr)    { f.ejectIPs = append(f.ejectIPs, ip) }
-func (f *fakeAdminRooms) LockAll()                 { f.locks++ }
+func (f *fakeAdminRooms) EjectDevice(id uuid.UUID)        { f.ejected = append(f.ejected, id) }
+func (f *fakeAdminRooms) EjectIP(ip netip.Addr)           { f.ejectIPs = append(f.ejectIPs, ip) }
+func (f *fakeAdminRooms) LockAll()                        { f.locks++ }
+func (f *fakeAdminRooms) ApplyQualityCap(context.Context) { f.capApplied++ }
 
 type fakeAdminBudget struct {
-	u usage.Usage
+	u            usage.Usage
+	reevaluated  int
+	relock       bool
+	overFreeTier bool
 }
+
+func (f *fakeAdminBudget) Reevaluate(context.Context) bool { f.reevaluated++; return f.relock }
 
 func (f *fakeAdminBudget) Snapshot() usage.Usage { return f.u }
 func (f *fakeAdminBudget) SetLock(_ context.Context, locked bool) error {
+	if !locked && f.overFreeTier {
+		return usage.ErrOverFreeTier
+	}
 	f.u.Locked, f.u.Override = locked, !locked
 	return nil
 }
@@ -252,5 +262,49 @@ func TestAdminLockAndUnlock(t *testing.T) {
 	}
 	if res, _ := e.do(t, "POST", "/api/admin/budget/unlock", secret, nil); res.StatusCode != 204 || e.budget.u.Locked || !e.budget.u.Override {
 		t.Fatalf("destravar = %d %+v", res.StatusCode, e.budget.u)
+	}
+}
+
+func TestAdminSettingsReappliesCapAndBudget(t *testing.T) {
+	e := newAdminEnv(t, secret)
+	e.budget.relock = true
+	good := usage.Settings{LockGB: 100, WarnPercent: 60, QualityCap: "360p", DefaultMaxMembers: 10}
+	if res, _ := e.do(t, "PUT", "/api/admin/settings", secret, good); res.StatusCode != 200 {
+		t.Fatalf("salvar = %d", res.StatusCode)
+	}
+	if e.rooms.capApplied != 1 || e.budget.reevaluated != 1 || e.rooms.locks != 1 {
+		t.Fatalf("cap=%d reavaliado=%d travas=%d", e.rooms.capApplied, e.budget.reevaluated, e.rooms.locks)
+	}
+}
+
+func TestAdminUnlockOverFreeTierConflicts(t *testing.T) {
+	e := newAdminEnv(t, secret)
+	e.budget.overFreeTier = true
+	if res, out := e.do(t, "POST", "/api/admin/budget/unlock", secret, nil); res.StatusCode != 409 || out["error"] != "over_free_tier" {
+		t.Fatalf("destravar = %d %v", res.StatusCode, out)
+	}
+}
+
+func TestAdminFailureLimiterSweeps(t *testing.T) {
+	clk := clockwork.NewFakeClockAt(time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC))
+	a := newAdminAPI(&AdminDeps{Secret: secret, Clock: clk}, func(r *http.Request) netip.Addr {
+		return netip.MustParseAddr(r.Header.Get("X-IP"))
+	})
+	h := a.auth(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	hit := func(ip string) {
+		req := httptest.NewRequest("GET", "/api/admin/overview", nil)
+		req.Header.Set("X-IP", ip)
+		h.ServeHTTP(httptest.NewRecorder(), req)
+	}
+	for i := 1; i <= 100; i++ {
+		hit(netip.AddrFrom4([4]byte{203, 0, 113, byte(i)}).String())
+	}
+	clk.Advance(11 * time.Minute)
+	hit("198.51.100.1")
+	a.mu.Lock()
+	n := len(a.fails)
+	a.mu.Unlock()
+	if n != 1 {
+		t.Fatalf("entradas = %d, quer 1", n)
 	}
 }
