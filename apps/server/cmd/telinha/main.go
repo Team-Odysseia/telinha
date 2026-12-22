@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jonboulle/clockwork"
 
+	"github.com/Team-Odysseia/telinha/apps/server/internal/apps"
 	"github.com/Team-Odysseia/telinha/apps/server/internal/cloudflare"
 	"github.com/Team-Odysseia/telinha/apps/server/internal/config"
 	"github.com/Team-Odysseia/telinha/apps/server/internal/db"
@@ -89,6 +90,10 @@ func run() error {
 	if err := budget.Load(ctx); err != nil {
 		return fmt.Errorf("carregando consumo: %w", err)
 	}
+	pairing := apps.NewPairing(clock)
+	appCreds := apps.NewPgStore(pool)
+	hub := apps.NewHub(appCreds, pairing)
+	defer hub.Close()
 	mgr := room.NewManager(lobbies, clock, room.Options{
 		EmptyGrace:         cfg.LobbyEmptyGrace,
 		PasswordAttempts:   5,
@@ -102,8 +107,11 @@ func run() error {
 		QualityCap:         func() string { return live.Get().QualityCap },
 		IdleWarn:           4 * time.Minute,
 		IdleStop:           5 * time.Minute,
+		Apps:               hub,
 	})
 	defer mgr.Shutdown()
+	hub.SetRooms(mgr)
+	wsOpts := ws.Options{JoinTimeout: 10 * time.Second, PingInterval: 25 * time.Second, PingTimeout: 10 * time.Second}
 	if err := mgr.Recover(ctx); err != nil {
 		return fmt.Errorf("recuperar salas: %w", err)
 	}
@@ -120,11 +128,9 @@ func run() error {
 				SaveSettings: usageStore.SaveSettings, FreeGB: cfg.BudgetFreeGB, Clock: clock,
 			},
 			MaxMembers: func() int { return live.Get().DefaultMaxMembers },
-			WS: ws.Handler(mgr, ids, cfg, ws.Options{
-				JoinTimeout:  10 * time.Second,
-				PingInterval: 25 * time.Second,
-				PingTimeout:  10 * time.Second,
-			}),
+			WS:         ws.Handler(mgr, ids, cfg, wsOpts),
+			Apps:       &httpapi.AppDeps{Pairing: pairing, Creds: appCreds},
+			AppWS:      ws.AppHandler(hub, wsOpts),
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}

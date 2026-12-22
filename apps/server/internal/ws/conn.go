@@ -75,7 +75,13 @@ func (c *conn) Send(env protocol.Envelope) {
 }
 
 // Close fecha a conexão depois de enviar o que já estava na fila.
-func (c *conn) Close(reason string) { c.closeWith(statusRemoved, reason) }
+func (c *conn) Close(reason string) {
+	if reason == protocol.ErrUnauthorized {
+		c.closeWith(statusUnauthorized, reason) // app despareado
+		return
+	}
+	c.closeWith(statusRemoved, reason)
+}
 
 func (c *conn) closeWith(code websocket.StatusCode, reason string) {
 	select {
