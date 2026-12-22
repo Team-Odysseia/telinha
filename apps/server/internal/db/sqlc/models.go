@@ -11,6 +11,14 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type AppCredential struct {
+	ID         uuid.UUID
+	DeviceID   uuid.UUID
+	TokenHash  []byte
+	CreatedAt  pgtype.Timestamptz
+	LastSeenAt pgtype.Timestamptz
+}
+
 type Device struct {
 	ID           uuid.UUID
 	TokenHash    []byte

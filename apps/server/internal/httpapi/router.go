@@ -24,6 +24,8 @@ type Deps struct {
 	Config   config.Config
 	WS       http.Handler
 	Admin    *AdminDeps
+	Apps     *AppDeps
+	AppWS    http.Handler
 	// MaxMembers devolve o limite de pessoas por sala novo (painel admin);
 	// nil usa Config.DefaultMaxMembers.
 	MaxMembers func() int
@@ -49,6 +51,12 @@ func NewRouter(deps Deps) http.Handler {
 		api := &lobbyAPI{deps: deps, createLimit: newIPLimiter(rate.Every(time.Minute/time.Duration(n)), n)}
 		r.Post("/api/lobbies", api.create)
 		r.Get("/api/lobbies/{code}", api.get)
+	}
+	if deps.Apps != nil {
+		mountApps(r, deps)
+	}
+	if deps.AppWS != nil {
+		r.Get("/ws/app", deps.AppWS.ServeHTTP)
 	}
 	if deps.Admin != nil && deps.Admin.Secret != "" {
 		mountAdmin(r, deps.Admin, func(req *http.Request) netip.Addr { return ClientIP(req, deps.Config.ClientIPHeader) })
