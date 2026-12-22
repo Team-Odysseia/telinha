@@ -4,6 +4,12 @@ import type { Envelope, LobbyInfo, Member, MemberLeft, OwnerChanged, RoomState }
 import { ApiError, getLobby, type LobbyPreview } from "../lib/api";
 import { getNickname, setNickname } from "../lib/device";
 import { RoomSocket, type EndReason, type RoomSocketOptions, type SocketStatus } from "../lib/roomSocket";
+import { useMediaStore } from "./media";
+
+const mediaTypes = new Set([
+  "room_state", "ice_servers", "stream_started", "stream_viewers", "stream_ended",
+  "stream_answer", "watch_offer", "watch_ready", "watch_ended", "error",
+]);
 
 export type Phase = "idle" | "loading" | "need_nickname" | "need_password" | "joining" | "in_room" | "ended";
 
@@ -59,6 +65,7 @@ export const useRoomStore = defineStore("room", () => {
 
   /** Aplica um envelope do servidor ao estado. */
   function apply(e: Envelope) {
+    if (mediaTypes.has(e.type)) useMediaStore().apply(e);
     switch (e.type) {
       case "room_state": {
         const st = e.payload as RoomState;
@@ -92,6 +99,7 @@ export const useRoomStore = defineStore("room", () => {
 
   function onEnd(r: EndReason) {
     socket = null;
+    useMediaStore().reset();
     phaseFromEnd(r);
   }
 
@@ -201,6 +209,7 @@ export const useRoomStore = defineStore("room", () => {
   function leave() {
     openGen++;
     const s = socket;
+    useMediaStore().reset();
     socket = null;
     s?.close();
     lobby.value = null;
@@ -214,7 +223,7 @@ export const useRoomStore = defineStore("room", () => {
   return {
     code, phase, preview, lobby, you, members, status, end, joinError,
     me, owner, isOwner, inviteLink, needsPassword,
-    apply, open, join, leave, rememberPassword,
+    apply, open, join, leave, rememberPassword, send,
     kick: (id: string) => send("kick", target(id)),
     ban: (id: string) => send("ban", target(id)),
     transferOwner: (id: string) => send("transfer_owner", target(id)),
