@@ -4,6 +4,7 @@ package httpapi
 import (
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -22,6 +23,10 @@ type Deps struct {
 	Rooms    RoomNotifier
 	Config   config.Config
 	WS       http.Handler
+	Admin    *AdminDeps
+	// MaxMembers devolve o limite de pessoas por sala novo (painel admin);
+	// nil usa Config.DefaultMaxMembers.
+	MaxMembers func() int
 }
 
 // NewRouter cria o roteador HTTP.
@@ -31,8 +36,8 @@ func NewRouter(deps Deps) http.Handler {
 	r.Use(requestLogger)
 	r.Use(cors.Handler(cors.Options{
 		AllowedOrigins: deps.Config.AllowedOrigins,
-		AllowedMethods: []string{"GET", "POST", "OPTIONS"},
-		AllowedHeaders: []string{"Content-Type"},
+		AllowedMethods: []string{"GET", "POST", "PUT", "DELETE", "OPTIONS"},
+		AllowedHeaders: []string{"Content-Type", "Authorization"},
 		MaxAge:         300,
 	}))
 	r.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) {
@@ -44,6 +49,9 @@ func NewRouter(deps Deps) http.Handler {
 		api := &lobbyAPI{deps: deps, createLimit: newIPLimiter(rate.Every(time.Minute/time.Duration(n)), n)}
 		r.Post("/api/lobbies", api.create)
 		r.Get("/api/lobbies/{code}", api.get)
+	}
+	if deps.Admin != nil && deps.Admin.Secret != "" {
+		mountAdmin(r, deps.Admin, func(req *http.Request) netip.Addr { return ClientIP(req, deps.Config.ClientIPHeader) })
 	}
 	if deps.WS != nil {
 		r.Get("/ws", deps.WS.ServeHTTP)

@@ -108,7 +108,7 @@ func (a *lobbyAPI) create(w http.ResponseWriter, r *http.Request) {
 		Name:          name,
 		PasswordHash:  hash,
 		OwnerDeviceID: deviceID,
-		MaxMembers:    a.deps.Config.DefaultMaxMembers,
+		MaxMembers:    a.maxMembers(),
 	})
 	if err != nil {
 		a.internal(w, err)
@@ -140,4 +140,11 @@ func (a *lobbyAPI) get(w http.ResponseWriter, r *http.Request) {
 func (a *lobbyAPI) internal(w http.ResponseWriter, err error) {
 	slog.Error("erro interno na API de salas", "err", err)
 	writeErr(w, http.StatusInternalServerError, "internal")
+}
+
+func (a *lobbyAPI) maxMembers() int {
+	if a.deps.MaxMembers != nil {
+		return a.deps.MaxMembers()
+	}
+	return a.deps.Config.DefaultMaxMembers
 }

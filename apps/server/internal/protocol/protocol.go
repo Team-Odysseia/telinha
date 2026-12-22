@@ -97,6 +97,7 @@ const (
 	ReasonKicked   = "kicked"
 	ReasonBanned   = "banned"
 	ReasonReplaced = "replaced"
+	ReasonDeleted  = "deleted" // sala apagada pelo admin
 
 	// Motivos de fim de transmissão (além dos acima).
 	ReasonStopped           = "stopped"

@@ -248,6 +248,10 @@ export const ReasonBanned = "banned";
  */
 export const ReasonReplaced = "replaced";
 /**
+ * Motivos de saída/remoção.
+ */
+export const ReasonDeleted = "deleted"; // sala apagada pelo admin
+/**
  * Motivos de fim de transmissão (além dos acima).
  */
 export const ReasonStopped = "stopped";

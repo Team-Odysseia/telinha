@@ -109,6 +109,11 @@ func run() error {
 			Lobbies:  lobbies,
 			Rooms:    mgr,
 			Config:   cfg,
+			Admin: &httpapi.AdminDeps{
+				Secret: cfg.AdminSecret, Rooms: mgr, Budget: budget, Bans: lobbies, Live: live,
+				SaveSettings: usageStore.SaveSettings, FreeGB: cfg.BudgetFreeGB, Clock: clock,
+			},
+			MaxMembers: func() int { return live.Get().DefaultMaxMembers },
 			WS: ws.Handler(mgr, ids, cfg, ws.Options{
 				JoinTimeout:  10 * time.Second,
 				PingInterval: 25 * time.Second,

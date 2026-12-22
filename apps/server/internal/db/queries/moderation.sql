@@ -37,3 +37,12 @@ SELECT (
     EXISTS (SELECT 1 FROM global_bans g WHERE g.ip = sqlc.arg(ip))
     OR EXISTS (SELECT 1 FROM lobby_bans b WHERE b.lobby_id = sqlc.arg(lobby_id) AND b.ip = sqlc.arg(ip))
 )::boolean AS flagged;
+
+-- name: ListGlobalBans :many
+SELECT g.id, g.device_id, g.ip, g.block_ip, g.reason, g.created_at, d.last_nickname
+FROM global_bans g
+LEFT JOIN devices d ON d.id = g.device_id
+ORDER BY g.created_at DESC;
+
+-- name: DeleteGlobalBan :execrows
+DELETE FROM global_bans WHERE id = $1;

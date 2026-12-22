@@ -704,6 +704,9 @@ func (m *Manager) meterTick(interval time.Duration) {
 	}
 }
 
+// LockAll encerra todas as transmissões porque a cota acabou (ou o admin travou).
+func (m *Manager) LockAll() { m.lockAll() }
+
 // lockAll encerra todas as transmissões porque a cota acabou.
 func (m *Manager) lockAll() {
 	m.mu.Lock()

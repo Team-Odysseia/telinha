@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -164,4 +165,49 @@ func (s *PgStore) ListLive(ctx context.Context) ([]Lobby, error) {
 		out[i] = fromRow(r)
 	}
 	return out, nil
+}
+
+// GlobalBan é um ban global (painel admin).
+type GlobalBan struct {
+	ID        uuid.UUID
+	DeviceID  *uuid.UUID
+	IP        *netip.Addr
+	BlockIP   bool
+	Reason    string
+	CreatedAt time.Time
+	Nickname  string
+}
+
+// AddGlobalBan bane um dispositivo e/ou IP de todas as salas.
+func (s *PgStore) AddGlobalBan(ctx context.Context, deviceID *uuid.UUID, ip *netip.Addr, blockIP bool, reason string) error {
+	return s.q.AddGlobalBan(ctx, sqlc.AddGlobalBanParams{DeviceID: deviceID, Ip: ip, BlockIp: blockIP, Reason: reason})
+}
+
+// ListGlobalBans lista os bans globais, mais recentes primeiro.
+func (s *PgStore) ListGlobalBans(ctx context.Context) ([]GlobalBan, error) {
+	rows, err := s.q.ListGlobalBans(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]GlobalBan, 0, len(rows))
+	for _, r := range rows {
+		b := GlobalBan{ID: r.ID, DeviceID: r.DeviceID, IP: r.Ip, BlockIP: r.BlockIp, Reason: r.Reason, CreatedAt: r.CreatedAt.Time}
+		if r.LastNickname != nil {
+			b.Nickname = *r.LastNickname
+		}
+		out = append(out, b)
+	}
+	return out, nil
+}
+
+// DeleteGlobalBan remove um ban global.
+func (s *PgStore) DeleteGlobalBan(ctx context.Context, id uuid.UUID) error {
+	n, err := s.q.DeleteGlobalBan(ctx, id)
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
 }

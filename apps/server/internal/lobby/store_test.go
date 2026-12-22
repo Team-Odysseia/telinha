@@ -177,3 +177,34 @@ func TestStoreListLive(t *testing.T) {
 		t.Fatalf("ListLive = %+v, %v", live, err)
 	}
 }
+
+func TestStoreGlobalBansListAndDelete(t *testing.T) {
+	pool := testutil.NewPool(t)
+	s := lobby.NewPgStore(pool)
+	ctx := context.Background()
+	dev := newDevice(t, pool)
+	ip := netip.MustParseAddr("203.0.113.7")
+	if err := s.AddGlobalBan(ctx, &dev, &ip, true, "spam"); err != nil {
+		t.Fatal(err)
+	}
+	bans, err := s.ListGlobalBans(ctx)
+	if err != nil || len(bans) != 1 {
+		t.Fatalf("ListGlobalBans = %+v, %v", bans, err)
+	}
+	b := bans[0]
+	if *b.DeviceID != dev || *b.IP != ip || !b.BlockIP || b.Reason != "spam" || b.Nickname != "dev" {
+		t.Fatalf("ban = %+v", b)
+	}
+	if banned, _ := s.IsGloballyBanned(ctx, dev); !banned {
+		t.Fatal("deveria estar banido")
+	}
+	if err := s.DeleteGlobalBan(ctx, b.ID); err != nil {
+		t.Fatal(err)
+	}
+	if banned, _ := s.IsGloballyBanned(ctx, dev); banned {
+		t.Fatal("ban removido")
+	}
+	if err := s.DeleteGlobalBan(ctx, b.ID); !errors.Is(err, lobby.ErrNotFound) {
+		t.Fatalf("remover de novo = %v", err)
+	}
+}

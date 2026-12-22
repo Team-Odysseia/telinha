@@ -10,6 +10,7 @@ import (
 	"net/netip"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const addGlobalBan = `-- name: AddGlobalBan :exec
@@ -54,6 +55,18 @@ func (q *Queries) AddLobbyBan(ctx context.Context, arg AddLobbyBanParams) error 
 		arg.BannedBy,
 	)
 	return err
+}
+
+const deleteGlobalBan = `-- name: DeleteGlobalBan :execrows
+DELETE FROM global_bans WHERE id = $1
+`
+
+func (q *Queries) DeleteGlobalBan(ctx context.Context, id uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteGlobalBan, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const grantShare = `-- name: GrantShare :exec
@@ -134,6 +147,51 @@ func (q *Queries) IsLobbyBanned(ctx context.Context, arg IsLobbyBannedParams) (b
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
+}
+
+const listGlobalBans = `-- name: ListGlobalBans :many
+SELECT g.id, g.device_id, g.ip, g.block_ip, g.reason, g.created_at, d.last_nickname
+FROM global_bans g
+LEFT JOIN devices d ON d.id = g.device_id
+ORDER BY g.created_at DESC
+`
+
+type ListGlobalBansRow struct {
+	ID           uuid.UUID
+	DeviceID     *uuid.UUID
+	Ip           *netip.Addr
+	BlockIp      bool
+	Reason       string
+	CreatedAt    pgtype.Timestamptz
+	LastNickname *string
+}
+
+func (q *Queries) ListGlobalBans(ctx context.Context) ([]ListGlobalBansRow, error) {
+	rows, err := q.db.Query(ctx, listGlobalBans)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListGlobalBansRow
+	for rows.Next() {
+		var i ListGlobalBansRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.DeviceID,
+			&i.Ip,
+			&i.BlockIp,
+			&i.Reason,
+			&i.CreatedAt,
+			&i.LastNickname,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listSharePermissions = `-- name: ListSharePermissions :many
