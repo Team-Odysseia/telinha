@@ -28,6 +28,8 @@ export interface WatchState {
 export type PublishPhase = "idle" | "starting" | "live";
 
 const STATS_INTERVAL_MS = 2000;
+const REPORT_EVERY_TICKS = 15; // 30 s
+const QUOTA_TEXT = "A cota de transmissão do mês acabou. Volta no dia 1.";
 
 class IceUnavailable extends Error {}
 
@@ -35,7 +37,11 @@ const ownEndMessages: Record<string, string> = {
   ended_by_owner: "O dono encerrou sua transmissão",
   permission_revoked: "Você não tem mais permissão para transmitir",
   failed: "A transmissão não conseguiu conectar",
+  idle: "Sua transmissão parou porque ninguém estava assistindo",
+  budget_locked: QUOTA_TEXT,
 };
+
+const endedText = (reason: string) => (reason === "budget_locked" ? QUOTA_TEXT : "A transmissão terminou");
 
 export const useMediaStore = defineStore("media", () => {
   const streams = ref<Record<string, StreamInfo>>({});
@@ -189,15 +195,21 @@ export const useMediaStore = defineStore("media", () => {
     if (pc && typeof pc.getStats === "function") {
       const mon = new QualityMonitor();
       monitors.set(id, mon);
+      let ticks = 0;
       statsTimers.set(
         id,
         setInterval(async () => {
           const stats = await pc.getStats();
+          let bytes = 0;
           stats.forEach((s) => {
-            if (s.type === "inbound-rtp" && s.kind === "video") {
+            if (s.type !== "inbound-rtp") return;
+            bytes += s.bytesReceived ?? 0;
+            if (s.kind === "video") {
               mon.sample({ packetsLost: s.packetsLost ?? 0, packetsReceived: s.packetsReceived ?? 0, freezeCount: s.freezeCount ?? 0 });
             }
           });
+          // Consumo real para a trava de orçamento, a cada 30 s.
+          if (++ticks % REPORT_EVERY_TICKS === 0 && pcs.get(id) === pc) send("usage_report", { streamId: id, bytes });
           // "degraded" também muda com o tempo (volta ao normal após 60 s).
           if (pcs.get(id) === pc) recomputeLayers();
         }, STATS_INTERVAL_MS),
@@ -306,7 +318,7 @@ export const useMediaStore = defineStore("media", () => {
         delete streams.value[se.streamId];
         if (watching.value[se.streamId]) {
           dropWatch(se.streamId);
-          show("A transmissão terminou");
+          show(endedText(se.reason));
         }
         if (mine && publishing.value !== "idle") {
           stopPublishing(false);
@@ -315,6 +327,9 @@ export const useMediaStore = defineStore("media", () => {
         }
         break;
       }
+      case "stream_idle_warning":
+        if (publishing.value !== "idle") show("Ninguém está assistindo: sua transmissão para em 1 minuto.");
+        break;
       case "stream_answer":
         answerWaiter?.((e.payload as StreamAnswer).answer);
         answerWaiter = null;
@@ -329,7 +344,7 @@ export const useMediaStore = defineStore("media", () => {
         const we = e.payload as WatchEnded;
         if (watching.value[we.streamId]) {
           dropWatch(we.streamId);
-          show("A transmissão terminou");
+          show(endedText(we.reason));
         }
         break;
       }

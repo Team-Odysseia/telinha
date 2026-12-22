@@ -322,4 +322,66 @@ describe("media store", () => {
       expect(video.stop).toHaveBeenCalled();
     });
   });
+
+  describe("orçamento e ociosidade", () => {
+    it("manda usage_report a cada 30 s com o total recebido", async () => {
+      vi.useFakeTimers();
+      try {
+        const { media } = inRoom();
+        media.watch("s1");
+        ws().message("watch_offer", { streamId: "s1", offer: "O" });
+        await vi.advanceTimersByTimeAsync(10);
+        ws().message("watch_ready", { streamId: "s1" });
+        pcs()[0]!.stats = [
+          { type: "inbound-rtp", kind: "video", bytesReceived: 1000, packetsLost: 0, packetsReceived: 10, freezeCount: 0 },
+          { type: "inbound-rtp", kind: "audio", bytesReceived: 200 },
+        ];
+        await vi.advanceTimersByTimeAsync(29_000);
+        expect(sentOf("usage_report")).toHaveLength(0);
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(sentOf("usage_report")).toEqual([{ type: "usage_report", payload: { streamId: "s1", bytes: 1200 } }]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    async function publishing() {
+      const { media } = inRoom([]);
+      const video = { kind: "video", contentHint: "", addEventListener() {}, stop: vi.fn() };
+      const stream = { getVideoTracks: () => [video], getAudioTracks: () => [], getTracks: () => [video] };
+      const p = media.startPublishing(stream as unknown as MediaStream);
+      await vi.waitFor(() => expect(sentOf("stream_start")).toHaveLength(1));
+      ws().message("stream_answer", { answer: "A" });
+      await vi.waitFor(() => expect(pcs()[0]!.remoteDescription).not.toBeNull());
+      pcs()[0]!.connect();
+      await p;
+      ws().message("stream_started", { ...s1, id: "mine", memberId: "a" });
+      return media;
+    }
+
+    it("aviso de ociosidade e fim por ociosidade", async () => {
+      const media = await publishing();
+      ws().message("stream_idle_warning", { streamId: "mine", secondsLeft: 60 });
+      expect(useToast().toasts.value.map((t) => t.text)).toContain("Ninguém está assistindo: sua transmissão para em 1 minuto.");
+      ws().message("stream_ended", { streamId: "mine", reason: "idle" });
+      expect(media.publishing).toBe("idle");
+      expect(useToast().toasts.value.map((t) => t.text)).toContain("Sua transmissão parou porque ninguém estava assistindo");
+    });
+
+    it("cota acabou avisa quem transmite e quem assiste", async () => {
+      const media = await publishing();
+      ws().message("stream_ended", { streamId: "mine", reason: "budget_locked" });
+      expect(media.publishing).toBe("idle");
+      const quota = "A cota de transmissão do mês acabou. Volta no dia 1.";
+      expect(useToast().toasts.value.filter((t) => t.text === quota)).toHaveLength(1);
+
+      useToast().toasts.value = [];
+      ws().message("stream_started", s1);
+      media.watch("s1");
+      await goLive("s1");
+      ws().message("stream_ended", { streamId: "s1", reason: "budget_locked" });
+      ws().message("watch_ended", { streamId: "s1", reason: "budget_locked" });
+      expect(useToast().toasts.value.map((t) => t.text)).toEqual([quota]);
+    });
+  });
 });

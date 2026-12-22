@@ -8,7 +8,7 @@ import { useMediaStore } from "./media";
 
 const mediaTypes = new Set([
   "room_state", "ice_servers", "stream_started", "stream_viewers", "stream_ended",
-  "stream_answer", "watch_offer", "watch_ready", "watch_ended", "error",
+  "stream_answer", "watch_offer", "watch_ready", "watch_ended", "error", "stream_idle_warning",
 ]);
 
 export type Phase = "idle" | "loading" | "need_nickname" | "need_password" | "joining" | "in_room" | "ended";
