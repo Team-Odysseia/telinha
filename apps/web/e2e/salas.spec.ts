@@ -1,27 +1,5 @@
-import { expect, test, type Browser, type Page } from "@playwright/test";
-
-async function person(browser: Browser) {
-  const ctx = await browser.newContext();
-  return { ctx, page: await ctx.newPage() };
-}
-
-async function createRoom(page: Page, name: string, nick: string, password = "") {
-  await page.goto("/");
-  await page.fill('input[name="name"]', name);
-  await page.fill('input[name="nickname"]', nick);
-  if (password) await page.fill('input[name="password"]', password);
-  await page.getByRole("button", { name: "Criar sala" }).click();
-  await expect(page).toHaveURL(/\/l\/[A-Z2-9]{8}$/);
-  await expect(page.locator('[data-member]', { hasText: nick })).toBeVisible();
-  return page.url();
-}
-
-async function joinRoom(page: Page, url: string, nick: string, password?: string) {
-  await page.goto(url);
-  await page.fill('input[name="nickname"]', nick);
-  if (password !== undefined) await page.fill('input[name="password"]', password);
-  await page.getByRole("button", { name: "Entrar" }).click();
-}
+import { expect, test } from "@playwright/test";
+import { createRoom, joinRoom, person } from "./helpers";
 
 test("cria sala e outra pessoa entra pelo link", async ({ browser }) => {
   const a = await person(browser);
