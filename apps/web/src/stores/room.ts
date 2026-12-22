@@ -111,6 +111,7 @@ export const useRoomStore = defineStore("room", () => {
     if (r.kind === "removed") {
       const byReason: Record<string, EndInfo> = {
         replaced: ended("Você abriu esta sala em outra aba", "Feche esta aba ou continue pela outra."),
+        deleted: ended("Essa sala foi apagada pelo administrador"),
         kicked: ended("Você foi expulso da sala", "O dono da sala te removeu. Você pode tentar entrar de novo.", true),
         banned: ended("Você foi banido desta sala"),
       };
