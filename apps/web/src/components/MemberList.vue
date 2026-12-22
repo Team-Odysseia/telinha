@@ -2,9 +2,16 @@
 import { computed, onBeforeUnmount, ref } from "vue";
 import type { Member } from "@telinha/protocol";
 import { useRoomStore } from "../stores/room";
+import { useMediaStore } from "../stores/media";
 import ConfirmDialog from "./ConfirmDialog.vue";
 
 const store = useRoomStore();
+const media = useMediaStore();
+const streamFor = (id: string) => media.streamOf(id);
+function onClick(m: Member) {
+  const st = streamFor(m.id);
+  if (st && m.id !== store.you) media.watch(st.id);
+}
 const menu = ref<{ member: Member; x: number; y: number } | null>(null);
 const banTarget = ref<Member | null>(null);
 const banOpen = computed({
@@ -47,12 +54,16 @@ function run(action: () => void) {
       :key="m.id"
       :data-member="m.id"
       class="flex items-center gap-2 rounded-lg px-2 py-1.5 text-sm hover:bg-panel-2"
-      :class="store.isOwner && m.id !== store.you ? 'cursor-context-menu' : ''"
+      :class="[store.isOwner && m.id !== store.you ? 'cursor-context-menu' : '', streamFor(m.id) && m.id !== store.you ? 'cursor-pointer' : '']"
+      :title="streamFor(m.id) && m.id !== store.you ? 'Clique para assistir' : undefined"
+      @click="onClick(m)"
       @contextmenu="openMenu($event, m)"
     >
+      <span v-if="streamFor(m.id)" title="Transmitindo">🔴</span>
       <span v-if="m.isOwner" title="Dono da sala">👑</span>
       <span class="truncate">{{ m.nickname }}</span>
       <span v-if="m.id === store.you" class="text-muted">(você)</span>
+      <span v-if="streamFor(m.id)" data-viewers class="text-xs text-muted" title="Assistindo">👁 {{ streamFor(m.id)!.viewers }}</span>
       <span
         v-if="permitted"
         class="ml-auto text-xs"
@@ -89,6 +100,14 @@ function run(action: () => void) {
             Remover permissão
           </button>
         </template>
+        <button
+          v-if="streamFor(menu.member.id)"
+          role="menuitem"
+          class="menu-item text-danger"
+          @click="run(() => media.endStream(menu!.member.id))"
+        >
+          Encerrar transmissão
+        </button>
         <button role="menuitem" class="menu-item text-danger" @click="run(() => store.kick(menu!.member.id))">Expulsar</button>
         <button
           role="menuitem"

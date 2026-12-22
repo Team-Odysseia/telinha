@@ -7,13 +7,18 @@ import { useToast } from "../lib/toast";
 import JoinForm from "../components/JoinForm.vue";
 import MemberList from "../components/MemberList.vue";
 import LobbySettingsDialog from "../components/LobbySettingsDialog.vue";
-import StagePlaceholder from "../components/StagePlaceholder.vue";
+import StreamStage from "../components/StreamStage.vue";
+import DevPublishDialog from "../components/DevPublishDialog.vue";
+import { useMediaStore } from "../stores/media";
 
 const props = defineProps<{ code: string }>();
 const store = useRoomStore();
 const router = useRouter();
 const { show } = useToast();
 const settingsOpen = ref(false);
+const media = useMediaStore();
+const devPublish = import.meta.env.VITE_DEV_PUBLISH === "true";
+const publishOpen = ref(false);
 // O formulário continua montado enquanto a entrada é tentada, para não perder o
 // que a pessoa digitou se a senha estiver errada.
 const showForm = ref(false);
@@ -94,6 +99,18 @@ function submitJoin(v: { nickname: string; password?: string }) {
         <h1 class="truncate text-lg font-semibold">{{ store.lobby.name }}</h1>
         <span v-if="store.lobby.hasPassword" title="Sala com senha">🔒</span>
         <div class="ml-auto flex gap-2">
+          <template v-if="devPublish && store.me?.canShare">
+            <button
+              v-if="media.publishing === 'idle'"
+              class="rounded-lg bg-accent px-3 py-1.5 text-sm font-semibold text-bg"
+              @click="publishOpen = true"
+            >
+              Transmitir (teste)
+            </button>
+            <button v-else class="rounded-lg bg-danger px-3 py-1.5 text-sm font-semibold text-bg" @click="media.stopPublishing()">
+              {{ media.publishing === "starting" ? "Conectando…" : "Parar transmissão" }}
+            </button>
+          </template>
           <button class="rounded-lg bg-panel-2 px-3 py-1.5 text-sm hover:bg-line" @click="copyLink">Copiar link</button>
           <button v-if="store.isOwner" class="rounded-lg bg-panel-2 px-3 py-1.5 text-sm hover:bg-line" @click="settingsOpen = true">
             ⚙ Sala
@@ -105,10 +122,11 @@ function submitJoin(v: { nickname: string; password?: string }) {
           <MemberList />
         </aside>
         <section class="min-w-0 flex-1 p-4">
-          <StagePlaceholder />
+          <StreamStage />
         </section>
       </div>
       <LobbySettingsDialog v-model:open="settingsOpen" />
+      <DevPublishDialog v-if="devPublish" v-model:open="publishOpen" />
     </template>
   </main>
 </template>
