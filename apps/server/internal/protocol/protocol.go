@@ -33,6 +33,7 @@ const (
 	TypeSetLayer    = "set_layer"
 	TypeUnwatch     = "unwatch"
 	TypeEndStream   = "end_stream" // só o dono; payload TargetRequest
+	TypeUsageReport = "usage_report"
 )
 
 // Tipos de mensagem enviados pelo servidor.
@@ -85,6 +86,7 @@ const (
 	ErrShareForbidden   = "share_forbidden"
 	ErrStreamNotFound   = "stream_not_found"
 	ErrMediaUnavailable = "media_unavailable"
+	ErrBudgetLocked     = "budget_locked"
 )
 
 // Motivos de saída/remoção.
@@ -99,6 +101,7 @@ const (
 	ReasonEndedByOwner      = "ended_by_owner"
 	ReasonPermissionRevoked = "permission_revoked"
 	ReasonFailed            = "failed"
+	ReasonBudgetLocked      = "budget_locked"
 )
 
 // JoinRequest é a primeira mensagem do cliente.
@@ -217,6 +220,13 @@ type WatchOffer struct {
 type WatchAnswer struct {
 	StreamID string `json:"streamId"`
 	Answer   string `json:"answer"`
+}
+
+// UsageReport é o total de bytes recebidos (cumulativo) numa assinatura,
+// reportado pelo site para a medição de consumo.
+type UsageReport struct {
+	StreamID string `json:"streamId"`
+	Bytes    int64  `json:"bytes"`
 }
 
 // WatchEnded avisa quem assistia que a assinatura acabou.

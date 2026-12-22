@@ -21,6 +21,11 @@ type Config struct {
 	CloudflareAppToken     string `env:"CLOUDFLARE_REALTIME_APP_TOKEN"`
 	CloudflareTurnKeyID    string `env:"CLOUDFLARE_TURN_KEY_ID"`
 	CloudflareTurnKeyToken string `env:"CLOUDFLARE_TURN_KEY_API_TOKEN"`
+	BudgetFreeGB      int    `env:"BUDGET_FREE_GB" envDefault:"1000"`
+	BudgetLockGB      int    `env:"BUDGET_LOCK_GB" envDefault:"900"`
+	BudgetWarnPercent int    `env:"BUDGET_WARN_PERCENT" envDefault:"75"`
+	AdminSecret       string `env:"ADMIN_SECRET"`
+
 	// Permite publicar pelo WebSocket do navegador (só desenvolvimento, até o app existir).
 	DevBrowserPublish bool `env:"DEV_BROWSER_PUBLISH" envDefault:"false"`
 }

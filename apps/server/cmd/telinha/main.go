@@ -24,6 +24,7 @@ import (
 	"github.com/Team-Odysseia/telinha/apps/server/internal/identity"
 	"github.com/Team-Odysseia/telinha/apps/server/internal/lobby"
 	"github.com/Team-Odysseia/telinha/apps/server/internal/room"
+	"github.com/Team-Odysseia/telinha/apps/server/internal/usage"
 	"github.com/Team-Odysseia/telinha/apps/server/internal/ws"
 )
 
@@ -67,7 +68,22 @@ func run() error {
 	if cfg.DevBrowserPublish {
 		slog.Warn("DEV_BROWSER_PUBLISH ligado: o navegador pode transmitir (só desenvolvimento)")
 	}
-	mgr := room.NewManager(lobbies, clockwork.NewRealClock(), room.Options{
+	clock := clockwork.NewRealClock()
+	usageStore := usage.NewPgStore(pool)
+	settings := usage.Settings{LockGB: cfg.BudgetLockGB, WarnPercent: cfg.BudgetWarnPercent, QualityCap: "720p", DefaultMaxMembers: cfg.DefaultMaxMembers}
+	if saved, ok, err := usageStore.LoadSettings(ctx); err != nil {
+		return fmt.Errorf("lendo configurações: %w", err)
+	} else if ok {
+		settings = saved
+	}
+	live := usage.NewLive(settings)
+	budget := usage.NewBudget(usageStore, clock, func() usage.Limits {
+		return usage.Limits{LockBytes: int64(live.Get().LockGB) * usage.GB}
+	})
+	if err := budget.Load(ctx); err != nil {
+		return fmt.Errorf("carregando consumo: %w", err)
+	}
+	mgr := room.NewManager(lobbies, clock, room.Options{
 		EmptyGrace:         cfg.LobbyEmptyGrace,
 		PasswordAttempts:   5,
 		IPPasswordAttempts: 20,
@@ -75,6 +91,11 @@ func run() error {
 		Media:              cf,
 		DevBrowserPublish:  cfg.DevBrowserPublish,
 		ReadyTimeout:       15 * time.Second,
+		Budget:             budget,
+		MeterInterval:      10 * time.Second,
+		QualityCap:         func() string { return live.Get().QualityCap },
+		IdleWarn:           4 * time.Minute,
+		IdleStop:           5 * time.Minute,
 	})
 	defer mgr.Shutdown()
 	if err := mgr.Recover(ctx); err != nil {

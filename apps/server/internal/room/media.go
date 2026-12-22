@@ -52,6 +52,9 @@ type stream struct {
 
 // watch é a assinatura de um membro a uma transmissão.
 type watch struct {
+	// Medição: bytes estimados, reportados pelo site e já somados ao orçamento.
+	estimated, reported, counted int64
+
 	session  string
 	videoMid string
 	mids     []string
@@ -96,6 +99,7 @@ var mediaTypes = map[string]bool{
 	protocol.TypeWatchAnswer: true,
 	protocol.TypeSetLayer:    true,
 	protocol.TypeUnwatch:     true,
+	protocol.TypeUsageReport: true,
 }
 
 // IsMediaType diz se a mensagem é de mídia: essas falam com a Cloudflare e
@@ -129,6 +133,8 @@ func (s *Session) handleMedia(ctx context.Context, env protocol.Envelope) *proto
 		return s.setLayer(ctx, env.Payload)
 	case protocol.TypeUnwatch:
 		return s.unwatch(env.Payload)
+	case protocol.TypeUsageReport:
+		return s.usageReport(env.Payload)
 	}
 	return errInvalid
 }
@@ -169,6 +175,9 @@ func (s *Session) streamStart(ctx context.Context, payload json.RawMessage) *pro
 	var req protocol.StreamStart
 	if json.Unmarshal(payload, &req) != nil || req.Offer == "" || req.VideoMid == "" {
 		return errInvalid.WithRef(protocol.RefPublish)
+	}
+	if r.mgr.budgetLocked() {
+		return errBudgetLocked.WithRef(protocol.RefPublish)
 	}
 
 	// 1. Reserva, sob o lock.
@@ -348,13 +357,16 @@ func (s *Session) watch(ctx context.Context, payload json.RawMessage) *protocol.
 		return errInvalid
 	}
 	ref := req.StreamID
-	rid, ok := layerRid[req.Layer]
-	if !ok {
+	if _, ok := layerRid[req.Layer]; !ok {
 		return errInvalid.WithRef(ref)
 	}
+	rid := r.mgr.effectiveRid(req.Layer)
 	media := r.mgr.opts.Media
 	if media == nil {
 		return errMediaUnavailable.WithRef(ref)
+	}
+	if r.mgr.budgetLocked() {
+		return errBudgetLocked.WithRef(ref)
 	}
 
 	r.mu.Lock()
@@ -481,10 +493,10 @@ func (s *Session) setLayer(ctx context.Context, payload json.RawMessage) *protoc
 		return errInvalid
 	}
 	ref := req.StreamID
-	rid, ok := layerRid[req.Layer]
-	if !ok {
+	if _, ok := layerRid[req.Layer]; !ok {
 		return errInvalid.WithRef(ref)
 	}
+	rid := r.mgr.effectiveRid(req.Layer)
 	r.mu.Lock()
 	_, w := r.watchLocked(s, req.StreamID)
 	if w == nil {
@@ -550,4 +562,109 @@ func (r *Room) removeWatchesOfLocked(id uuid.UUID) {
 
 func (r *Room) broadcastViewersLocked(st *stream) {
 	r.broadcast(protocol.Make(protocol.TypeStreamViewers, protocol.StreamViewers{StreamID: st.id, Viewers: st.viewers()}), uuid.Nil)
+}
+
+// ── Orçamento ──────────────────────────────────────────────
+
+// Taxas usadas na estimativa de consumo (bytes por segundo).
+const (
+	rateHigh  = 250_000
+	rateLow   = 75_000
+	rateAudio = 16_000
+)
+
+var errBudgetLocked = protocol.NewError(protocol.ErrBudgetLocked, "A cota de transmissão do mês acabou. Volta no dia 1.")
+
+func (m *Manager) budgetLocked() bool {
+	return m.opts.Budget != nil && m.opts.Budget.Locked()
+}
+
+// effectiveRid aplica o teto de qualidade do admin.
+func (m *Manager) effectiveRid(layer string) string {
+	if m.opts.QualityCap != nil && m.opts.QualityCap() == "360p" {
+		return layerRid[protocol.LayerLow]
+	}
+	return layerRid[layer]
+}
+
+func (m *Manager) meterLoop(t clockwork.Ticker, interval time.Duration) {
+	defer t.Stop()
+	for {
+		select {
+		case <-m.stopMeter:
+			return
+		case <-t.Chan():
+			m.meterTick(interval)
+		}
+	}
+}
+
+// meterTick soma o consumo estimado (ou reportado, se maior) de cada
+// assinatura pronta e trava tudo se a cota acabar.
+func (m *Manager) meterTick(interval time.Duration) {
+	m.mu.Lock()
+	rooms := make([]*Room, 0, len(m.rooms))
+	for _, r := range m.rooms {
+		rooms = append(rooms, r)
+	}
+	m.mu.Unlock()
+
+	secs := int64(interval / time.Second)
+	var delta int64
+	for _, r := range rooms {
+		r.mu.Lock()
+		for _, st := range r.streams {
+			for _, w := range st.watchers {
+				if !w.ready || w.gone {
+					continue
+				}
+				rate := int64(rateHigh)
+				if m.effectiveRid(w.layer) == layerRid[protocol.LayerLow] {
+					rate = rateLow
+				}
+				if st.hasAudio {
+					rate += rateAudio
+				}
+				w.estimated += rate * secs
+				c := max(w.estimated, w.reported)
+				delta += c - w.counted
+				w.counted = c
+			}
+		}
+		r.mu.Unlock()
+	}
+	if delta > 0 && m.opts.Budget.Add(context.Background(), delta) {
+		m.lockAll()
+	}
+}
+
+// lockAll encerra todas as transmissões porque a cota acabou.
+func (m *Manager) lockAll() {
+	m.mu.Lock()
+	rooms := make([]*Room, 0, len(m.rooms))
+	for _, r := range m.rooms {
+		rooms = append(rooms, r)
+	}
+	m.mu.Unlock()
+	for _, r := range rooms {
+		r.mu.Lock()
+		for _, st := range r.streams {
+			r.endStreamLocked(st, protocol.ReasonBudgetLocked)
+		}
+		r.mu.Unlock()
+	}
+}
+
+func (s *Session) usageReport(payload json.RawMessage) *protocol.Error {
+	r := s.room
+	var req protocol.UsageReport
+	if json.Unmarshal(payload, &req) != nil || req.StreamID == "" || req.Bytes < 0 {
+		return errInvalid
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, w := r.watchLocked(s, req.StreamID); w != nil && req.Bytes > w.reported {
+		w.reported = req.Bytes
+	}
+	return nil
 }

@@ -51,6 +51,18 @@ type Options struct {
 	Media             Media         // nil: transmissões indisponíveis
 	DevBrowserPublish bool          // aceita stream_start pelo WebSocket da sala
 	ReadyTimeout      time.Duration // prazo para stream_ready (padrão 15 s)
+
+	Budget        Budget        // nil: sem medição nem trava
+	MeterInterval time.Duration // intervalo da medição (padrão 10 s)
+	QualityCap    func() string // "360p" força a camada baixa; nil ou "720p": sem teto
+	IdleWarn      time.Duration // aviso de transmissão sem espectadores (padrão 4 min)
+	IdleStop      time.Duration // encerra a transmissão sem espectadores (padrão 5 min)
+}
+
+// Budget é a trava de orçamento (implementada por *usage.Budget).
+type Budget interface {
+	Add(ctx context.Context, bytes int64) (lockedNow bool)
+	Locked() bool
 }
 
 // JoinParams são os dados de entrada numa sala.
@@ -81,12 +93,24 @@ type Manager struct {
 	pwFails   map[pwKey][]time.Time
 	ipFails   map[netip.Addr][]time.Time
 	lastSweep time.Time
+
+	stopMeter chan struct{}
+	stopOnce  sync.Once
 }
 
 // NewManager cria o gerenciador de salas.
 func NewManager(store Store, clock clockwork.Clock, opts Options) *Manager {
-	return &Manager{store: store, clock: clock, opts: opts, rooms: map[string]*Room{},
-		pwFails: map[pwKey][]time.Time{}, ipFails: map[netip.Addr][]time.Time{}}
+	m := &Manager{store: store, clock: clock, opts: opts, rooms: map[string]*Room{},
+		pwFails: map[pwKey][]time.Time{}, ipFails: map[netip.Addr][]time.Time{}, stopMeter: make(chan struct{})}
+	if opts.Budget != nil {
+		interval := opts.MeterInterval
+		if interval <= 0 {
+			interval = 10 * time.Second
+		}
+		ticker := clock.NewTicker(interval)
+		go m.meterLoop(ticker, interval)
+	}
+	return m
 }
 
 var (
@@ -267,6 +291,7 @@ func (m *Manager) Join(ctx context.Context, p JoinParams) (*Session, *protocol.E
 
 // Shutdown para os timers de todas as salas (usado ao desligar o servidor).
 func (m *Manager) Shutdown() {
+	m.stopOnce.Do(func() { close(m.stopMeter) })
 	m.mu.Lock()
 	rooms := make([]*Room, 0, len(m.rooms))
 	for _, r := range m.rooms {

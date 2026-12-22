@@ -84,6 +84,10 @@ export const TypeUnwatch = "unwatch";
  */
 export const TypeEndStream = "end_stream"; // só o dono; payload TargetRequest
 /**
+ * Tipos de mensagem enviados pelo cliente.
+ */
+export const TypeUsageReport = "usage_report";
+/**
  * Tipos de mensagem enviados pelo servidor.
  */
 export const TypeRoomState = "room_state";
@@ -220,6 +224,10 @@ export const ErrStreamNotFound = "stream_not_found";
  */
 export const ErrMediaUnavailable = "media_unavailable";
 /**
+ * Códigos de erro.
+ */
+export const ErrBudgetLocked = "budget_locked";
+/**
  * Motivos de saída/remoção.
  */
 export const ReasonLeft = "left";
@@ -251,6 +259,10 @@ export const ReasonPermissionRevoked = "permission_revoked";
  * Motivos de saída/remoção.
  */
 export const ReasonFailed = "failed";
+/**
+ * Motivos de saída/remoção.
+ */
+export const ReasonBudgetLocked = "budget_locked";
 /**
  * JoinRequest é a primeira mensagem do cliente.
  */
@@ -386,6 +398,14 @@ export interface WatchOffer {
 export interface WatchAnswer {
   streamId: string;
   answer: string;
+}
+/**
+ * UsageReport é o total de bytes recebidos (cumulativo) numa assinatura,
+ * reportado pelo site para a medição de consumo.
+ */
+export interface UsageReport {
+  streamId: string;
+  bytes: number /* int64 */;
 }
 /**
  * WatchEnded avisa quem assistia que a assinatura acabou.

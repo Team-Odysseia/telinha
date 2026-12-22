@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -92,3 +93,29 @@ func (s *PgStore) SaveSettings(ctx context.Context, st Settings) error {
 	}
 	return s.q.PutSetting(ctx, sqlc.PutSettingParams{Key: settingsKey, Value: raw})
 }
+
+// Live guarda as configurações em vigor, trocáveis pelo painel admin.
+type Live struct {
+	mu sync.RWMutex
+	s  Settings
+}
+
+// NewLive cria o holder com as configurações iniciais.
+func NewLive(s Settings) *Live { return &Live{s: s} }
+
+// Get devolve as configurações atuais.
+func (l *Live) Get() Settings {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	return l.s
+}
+
+// Set troca as configurações atuais.
+func (l *Live) Set(s Settings) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.s = s
+}
+
+// GB é 10⁹ bytes (a Cloudflare cobra em GB decimais).
+const GB = int64(1_000_000_000)
