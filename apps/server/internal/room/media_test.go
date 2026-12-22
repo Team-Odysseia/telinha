@@ -318,7 +318,7 @@ func TestIceRequest(t *testing.T) {
 		t.Fatalf("ice_servers = %+v", ice)
 	}
 	x.e.media.Fail("ICEServers")
-	wantErr(t, handle(x.sb, protocol.TypeICERequest, struct{}{}), protocol.ErrMediaUnavailable)
+	wantRef(t, handle(x.sb, protocol.TypeICERequest, struct{}{}), protocol.ErrMediaUnavailable, protocol.RefICE)
 }
 
 // watchReady faz c assistir à transmissão de b até watch_ready.

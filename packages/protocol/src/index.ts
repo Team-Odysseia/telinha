@@ -156,9 +156,13 @@ export const LayerHigh = "high"; // 720p
  */
 export const LayerLow = "low"; // 360p
 /**
- * RefPublish é o Ref de erros da publicação.
+ * Refs de erros que não são de uma transmissão específica.
  */
-export const RefPublish = "publish";
+export const RefPublish = "publish"; // publicação
+/**
+ * Refs de erros que não são de uma transmissão específica.
+ */
+export const RefICE = "ice"; // ice_request
 /**
  * Códigos de erro.
  */

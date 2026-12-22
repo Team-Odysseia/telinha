@@ -22,6 +22,8 @@ import (
 	"github.com/Team-Odysseia/telinha/apps/server/internal/room"
 )
 
+const mediaQueueSize = 16
+
 // Options ajusta o WebSocket.
 type Options struct {
 	JoinTimeout time.Duration
@@ -110,6 +112,18 @@ func Handler(mgr *room.Manager, ids *identity.Store, cfg config.Config, opts Opt
 			go keepalive(pingCtx, c, cn, opts)
 		}
 
+		// Mensagens de mídia esperam a Cloudflare (até ~20 s); vão para uma fila
+		// própria, em ordem, para o laço continuar lendo (e respondendo aos pings).
+		mediaQ := make(chan protocol.Envelope, mediaQueueSize)
+		defer close(mediaQ)
+		go func() {
+			for env := range mediaQ {
+				if perr := sess.Handle(context.WithoutCancel(ctx), env); perr != nil {
+					cn.Send(protocol.Make(protocol.TypeError, perr))
+				}
+			}
+		}()
+
 		limiter := rate.NewLimiter(20, 40)
 		for {
 			var env protocol.Envelope
@@ -118,6 +132,14 @@ func Handler(mgr *room.Manager, ids *identity.Store, cfg config.Config, opts Opt
 			}
 			if !limiter.Allow() {
 				cn.Send(protocol.Make(protocol.TypeError, protocol.NewError(protocol.ErrRateLimited, "Mensagens demais, vá com calma.")))
+				continue
+			}
+			if room.IsMediaType(env.Type) {
+				select {
+				case mediaQ <- env:
+				default:
+					cn.Send(protocol.Make(protocol.TypeError, protocol.NewError(protocol.ErrRateLimited, "Mensagens demais, vá com calma.")))
+				}
 				continue
 			}
 			if perr := sess.Handle(context.WithoutCancel(ctx), env); perr != nil {

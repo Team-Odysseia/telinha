@@ -203,4 +203,123 @@ describe("media store", () => {
     expect(video.stop).toHaveBeenCalled();
     expect(useToast().toasts.value.map((t) => t.text)).toContain("O dono encerrou sua transmissão");
   });
+
+  describe("correções da revisão", () => {
+    function liveStream() {
+      const video = { kind: "video", contentHint: "", addEventListener() {}, stop: vi.fn() };
+      return { video, stream: { getVideoTracks: () => [video], getAudioTracks: () => [], getTracks: () => [video] } };
+    }
+
+    it("reconexão: refaz as assinaturas e avisa que a transmissão própria caiu", async () => {
+      const { media } = inRoom();
+      media.watch("s1");
+      await goLive("s1");
+      const { stream } = liveStream();
+      const p = media.startPublishing(stream as unknown as MediaStream);
+      await vi.waitFor(() => expect(sentOf("stream_start")).toHaveLength(1));
+      ws().message("stream_answer", { answer: "SFU-ANSWER" });
+      await vi.waitFor(() => expect(pcs()[1]!.remoteDescription).not.toBeNull());
+      pcs()[1]!.connect();
+      await p;
+      expect(media.publishing).toBe("live");
+
+      vi.useFakeTimers();
+      try {
+        ws().serverClose(1006);
+        vi.advanceTimersByTime(1000);
+      } finally {
+        vi.useRealTimers();
+      }
+      ws().open();
+      ws().message("room_state", { lobby, you: "a", members: [A, B, C], streams: [s1] });
+
+      expect(pcs()[0]!.closed).toBe(true);
+      expect(pcs()[1]!.closed).toBe(true);
+      expect(media.publishing).toBe("idle");
+      expect(sentOf("watch")).toEqual([{ type: "watch", payload: { streamId: "s1", layer: "high" } }]);
+      expect(media.watching.s1?.phase).toBe("connecting");
+      expect(useToast().toasts.value.map((t) => t.text)).toContain("Sua transmissão caiu junto com a conexão. Comece de novo.");
+    });
+
+    it("falha ao obter os servidores ICE libera quem espera e pede de novo depois", async () => {
+      const room = useRoomStore();
+      room.code = "ABCD2345";
+      room.join("ana", undefined, factory);
+      ws().open();
+      ws().message("room_state", { lobby, you: "a", members: [A, B, C], streams: [s1] });
+      const media = useMediaStore();
+      media.watch("s1");
+      ws().message("watch_offer", { streamId: "s1", offer: "X" });
+      ws().message("error", { code: "media_unavailable", message: "Indisponível agora.", ref: "ice" });
+      await vi.waitFor(() => expect(media.watching.s1).toBeUndefined());
+      expect(sentOf("unwatch")).toEqual([{ type: "unwatch", payload: { streamId: "s1" } }]);
+      expect(useToast().toasts.value.filter((t) => t.text === "Indisponível agora.")).toHaveLength(1);
+      expect(sentOf("ice_request")).toHaveLength(1);
+      media.watch("s1");
+      expect(sentOf("ice_request")).toHaveLength(2);
+    });
+
+    it("erro de uma assinatura ativa avisa o servidor (unwatch)", async () => {
+      const { media } = inRoom();
+      media.watch("s1");
+      await goLive("s1");
+      ws().message("error", { code: "media_unavailable", message: "x", ref: "s1" });
+      expect(sentOf("unwatch")).toEqual([{ type: "unwatch", payload: { streamId: "s1" } }]);
+      expect(media.watching.s1).toBeUndefined();
+    });
+
+    it("conexão ruim baixa para 360p e volta para 720p depois de 60 s estáveis", async () => {
+      vi.useFakeTimers();
+      try {
+        const { media } = inRoom();
+        media.watch("s1");
+        ws().message("watch_offer", { streamId: "s1", offer: "O" });
+        await vi.advanceTimersByTimeAsync(10);
+        ws().message("watch_ready", { streamId: "s1" });
+        const pc = pcs()[0]!;
+        const stat = (lost: number, recv: number) => [{ type: "inbound-rtp", kind: "video", packetsLost: lost, packetsReceived: recv, freezeCount: 0 }];
+        pc.stats = stat(0, 0);
+        await vi.advanceTimersByTimeAsync(2000);
+        pc.stats = stat(50, 50);
+        await vi.advanceTimersByTimeAsync(2000);
+        expect(sentOf("set_layer").at(-1)?.payload).toEqual({ streamId: "s1", layer: "low" });
+        let recv = 50;
+        for (let i = 0; i < 32; i++) {
+          pc.stats = stat(50, (recv += 1000));
+          await vi.advanceTimersByTimeAsync(2000);
+        }
+        expect(sentOf("set_layer").at(-1)?.payload).toEqual({ streamId: "s1", layer: "high" });
+        expect(media.watching.s1?.layer).toBe("high");
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("conexão de vídeo que falha para de assistir e avisa", async () => {
+      const { media } = inRoom();
+      media.watch("s1");
+      await goLive("s1");
+      pcs()[0]!.fail();
+      expect(media.watching.s1).toBeUndefined();
+      expect(sentOf("unwatch")).toHaveLength(1);
+      expect(useToast().toasts.value.map((t) => t.text)).toContain("A conexão com a transmissão caiu");
+    });
+
+    it("cancelar enquanto conecta não ressuscita a transmissão", async () => {
+      const room = useRoomStore();
+      room.code = "ABCD2345";
+      room.join("ana", undefined, factory);
+      ws().open();
+      ws().message("room_state", { lobby, you: "a", members: [A, B, C], streams: [] });
+      const media = useMediaStore();
+      const { stream, video } = liveStream();
+      const p = media.startPublishing(stream as unknown as MediaStream);
+      media.stopPublishing();
+      ws().message("ice_servers", { iceServers: [{ urls: ["stun:x"] }] });
+      await p;
+      expect(sentOf("stream_start")).toHaveLength(0);
+      expect(media.publishing).toBe("idle");
+      expect(video.stop).toHaveBeenCalled();
+    });
+  });
 });

@@ -34,12 +34,18 @@ func newServer(t *testing.T) *httptest.Server {
 
 func newServerWith(t *testing.T, opts ws.Options) *httptest.Server {
 	t.Helper()
+	return newServerMedia(t, opts, nil)
+}
+
+func newServerMedia(t *testing.T, opts ws.Options, media room.Media) *httptest.Server {
+	t.Helper()
 	pool := testutil.NewPool(t)
 	cfg := config.Config{DefaultMaxMembers: 15, LobbyCreateLimit: 100, LobbyEmptyGrace: 200 * time.Millisecond}
 	lobbies := lobby.NewPgStore(pool)
 	ids := identity.NewStore(pool)
 	mgr := room.NewManager(lobbies, clockwork.NewRealClock(), room.Options{
 		EmptyGrace: cfg.LobbyEmptyGrace, PasswordAttempts: 5, PasswordWindow: 5 * time.Minute,
+		Media: media,
 	})
 	srv := httptest.NewServer(httpapi.NewRouter(httpapi.Deps{
 		Identity: ids, Lobbies: lobbies, Rooms: mgr, Config: cfg,

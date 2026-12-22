@@ -41,8 +41,9 @@ export class FakeRTCPeerConnection {
     this.remoteDescription = d;
     this.calls.push({ method: "setRemoteDescription", arg: d });
   }
+  stats: Record<string, unknown>[] = [];
   async getStats() {
-    return new Map();
+    return new Map(this.stats.map((s, i) => [String(i), s]));
   }
   addEventListener(type: string, cb: () => void) {
     (this.listeners[type] ??= []).push(cb);
@@ -56,6 +57,11 @@ export class FakeRTCPeerConnection {
   }
 
   // Ações dos testes.
+  fail() {
+    this.connectionState = "failed";
+    this.onconnectionstatechange?.();
+    for (const cb of this.listeners["connectionstatechange"] ?? []) cb();
+  }
   connect() {
     this.connectionState = "connected";
     this.onconnectionstatechange?.();

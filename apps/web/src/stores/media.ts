@@ -29,6 +29,8 @@ export type PublishPhase = "idle" | "starting" | "live";
 
 const STATS_INTERVAL_MS = 2000;
 
+class IceUnavailable extends Error {}
+
 const ownEndMessages: Record<string, string> = {
   ended_by_owner: "O dono encerrou sua transmissão",
   permission_revoked: "Você não tem mais permissão para transmitir",
@@ -47,19 +49,29 @@ export const useMediaStore = defineStore("media", () => {
   const sentLayer = new Map<string, Layer>();
   const monitors = new Map<string, QualityMonitor>();
   const statsTimers = new Map<string, ReturnType<typeof setInterval>>();
-  let iceWaiters: ((s: RTCIceServer[]) => void)[] = [];
+  let iceWaiters: { resolve: (s: RTCIceServer[]) => void; reject: (e: Error) => void }[] = [];
+  let iceRequested = false;
 
   // Publicação.
   let pubPc: RTCPeerConnection | null = null;
   let pubStream: MediaStream | null = null;
   let myStreamId: string | null = null;
   let answerWaiter: ((sdp: string) => void) | null = null;
+  let pubGen = 0; // cada início/parada invalida continuações anteriores
 
   const send = (type: string, payload?: unknown) => useRoomStore().send(type, payload);
 
+  /** Pede os servidores ICE se ainda não estão aqui nem foram pedidos. */
+  function requestIce() {
+    if (iceServers.value || iceRequested) return;
+    iceRequested = true;
+    send("ice_request");
+  }
+
   function ice(): Promise<RTCIceServer[]> {
     if (iceServers.value) return Promise.resolve(iceServers.value);
-    return new Promise((r) => iceWaiters.push(r));
+    requestIce();
+    return new Promise((resolve, reject) => iceWaiters.push({ resolve, reject }));
   }
 
   function streamOf(memberId: string): StreamInfo | null {
@@ -95,6 +107,7 @@ export const useMediaStore = defineStore("media", () => {
     const layer = watching.value[id]!.layer;
     sentLayer.set(id, layer);
     send("watch", { streamId: id, layer });
+    requestIce();
   }
 
   function dropWatch(id: string) {
@@ -111,6 +124,17 @@ export const useMediaStore = defineStore("media", () => {
     }
   }
 
+  /** Descarta tudo localmente, sem avisar o servidor (ele já descartou). */
+  function dropAllWatches() {
+    for (const pc of pcs.values()) pc.close();
+    for (const t of statsTimers.values()) clearInterval(t);
+    pcs.clear();
+    sentLayer.clear();
+    monitors.clear();
+    statsTimers.clear();
+    watching.value = {};
+  }
+
   function unwatch(id: string) {
     if (!watching.value[id]) return;
     send("unwatch", { streamId: id });
@@ -120,10 +144,24 @@ export const useMediaStore = defineStore("media", () => {
   async function onWatchOffer(o: WatchOffer) {
     const w = watching.value[o.streamId];
     if (!w) return;
-    const servers = await ice();
+    let servers: RTCIceServer[];
+    try {
+      servers = await ice();
+    } catch {
+      // O aviso já foi dado ao receber o erro dos servidores ICE.
+      if (watching.value[o.streamId] === w) unwatch(o.streamId);
+      return;
+    }
     if (watching.value[o.streamId] !== w) return;
     const pc = createPeerConnection(servers);
+    pcs.get(o.streamId)?.close();
     pcs.set(o.streamId, pc);
+    pc.addEventListener("connectionstatechange", () => {
+      if (pc.connectionState === "failed" && pcs.get(o.streamId) === pc) {
+        unwatch(o.streamId);
+        show("A conexão com a transmissão caiu", "error");
+      }
+    });
     const media = typeof MediaStream === "undefined" ? null : new MediaStream();
     if (media) w.stream = markRaw(media);
     pc.ontrack = (ev) => media?.addTrack(ev.track);
@@ -157,11 +195,11 @@ export const useMediaStore = defineStore("media", () => {
           const stats = await pc.getStats();
           stats.forEach((s) => {
             if (s.type === "inbound-rtp" && s.kind === "video") {
-              const before = mon.degraded;
               mon.sample({ packetsLost: s.packetsLost ?? 0, packetsReceived: s.packetsReceived ?? 0, freezeCount: s.freezeCount ?? 0 });
-              if (mon.degraded !== before) recomputeLayers();
             }
           });
+          // "degraded" também muda com o tempo (volta ao normal após 60 s).
+          if (pcs.get(id) === pc) recomputeLayers();
         }, STATS_INTERVAL_MS),
       );
     }
@@ -172,6 +210,7 @@ export const useMediaStore = defineStore("media", () => {
     if (publishing.value !== "idle") return;
     publishing.value = "starting";
     pubStream = stream;
+    const gen = ++pubGen;
     const video = stream.getVideoTracks()[0];
     const audio = stream.getAudioTracks()[0];
     if (!video) {
@@ -181,7 +220,9 @@ export const useMediaStore = defineStore("media", () => {
     video.contentHint = "motion";
     video.addEventListener("ended", () => stopPublishing());
     try {
-      const pc = createPeerConnection(await ice());
+      const servers = await ice();
+      if (gen !== pubGen) return; // cancelado enquanto esperava
+      const pc = createPeerConnection(servers);
       pubPc = pc;
       const vt = pc.addTransceiver(video, { direction: "sendonly", sendEncodings: SIMULCAST_ENCODINGS });
       const at = audio ? pc.addTransceiver(audio, { direction: "sendonly" }) : null;
@@ -201,16 +242,16 @@ export const useMediaStore = defineStore("media", () => {
       if (pubPc !== pc) return;
       send("stream_ready");
       publishing.value = "live";
-    } catch {
-      if (pubPc) {
-        stopPublishing();
-        show("Não foi possível começar a transmissão.", "error");
-      }
+    } catch (e) {
+      if (gen !== pubGen) return;
+      stopPublishing();
+      if (!(e instanceof IceUnavailable)) show("Não foi possível começar a transmissão.", "error");
     }
   }
 
   /** Para a publicação local; avisa o servidor se ele ainda não sabe. */
   function stopPublishing(notify = true) {
+    pubGen++;
     if (notify && publishing.value !== "idle") send("stream_stop");
     pubPc?.close();
     pubPc = null;
@@ -226,15 +267,25 @@ export const useMediaStore = defineStore("media", () => {
     switch (e.type) {
       case "room_state": {
         const st = e.payload as RoomState;
+        // Numa reconexão o servidor já encerrou nossas assinaturas e a nossa
+        // transmissão (saímos da sala): refaz as assinaturas que ainda existem.
+        const rewatch = Object.keys(watching.value);
+        dropAllWatches();
+        if (publishing.value !== "idle") {
+          stopPublishing(false);
+          show("Sua transmissão caiu junto com a conexão. Comece de novo.", "error");
+        }
         streams.value = Object.fromEntries((st.streams ?? []).map((s) => [s.id, s]));
-        if (!iceServers.value) send("ice_request");
+        requestIce();
+        for (const id of rewatch) watch(id);
         break;
       }
       case "ice_servers": {
         iceServers.value = (e.payload as ICEServers).iceServers as RTCIceServer[];
+        iceRequested = false;
         const ws = iceWaiters;
         iceWaiters = [];
-        ws.forEach((r) => r(iceServers.value!));
+        ws.forEach((w) => w.resolve(iceServers.value!));
         break;
       }
       case "stream_started": {
@@ -285,10 +336,16 @@ export const useMediaStore = defineStore("media", () => {
       case "error": {
         const err = e.payload as ProtoError;
         if (!err.ref) break;
-        if (err.ref === "publish") {
+        if (err.ref === "ice") {
+          iceRequested = false;
+          const ws = iceWaiters;
+          iceWaiters = [];
+          ws.forEach((w) => w.reject(new IceUnavailable()));
+        } else if (err.ref === "publish") {
           if (publishing.value !== "idle") stopPublishing(false);
         } else if (watching.value[err.ref]) {
-          dropWatch(err.ref);
+          // O servidor pode ainda ter a assinatura (ex.: falha ao trocar camada).
+          unwatch(err.ref);
         } else break;
         show(err.message || "Algo deu errado com a transmissão.", "error");
         break;
@@ -302,7 +359,10 @@ export const useMediaStore = defineStore("media", () => {
     streams.value = {};
     stopPublishing(false);
     iceServers.value = null;
+    iceRequested = false;
+    const ws = iceWaiters;
     iceWaiters = [];
+    ws.forEach((w) => w.reject(new IceUnavailable()));
   }
 
   return {

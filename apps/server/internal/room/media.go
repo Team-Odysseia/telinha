@@ -98,6 +98,10 @@ var mediaTypes = map[string]bool{
 	protocol.TypeUnwatch:     true,
 }
 
+// IsMediaType diz se a mensagem é de mídia: essas falam com a Cloudflare e
+// podem demorar, então o WebSocket as trata fora do laço de leitura.
+func IsMediaType(typ string) bool { return mediaTypes[typ] }
+
 // activeLocked diz se a sessão ainda é a presença atual do membro.
 func (r *Room) activeLocked(s *Session) *member {
 	m := r.members[s.id]
@@ -138,12 +142,12 @@ func (s *Session) iceRequest(ctx context.Context) *protocol.Error {
 		return errInvalid
 	}
 	if r.mgr.opts.Media == nil {
-		return errMediaUnavailable
+		return errMediaUnavailable.WithRef(protocol.RefICE)
 	}
 	servers, err := r.mgr.opts.Media.ICEServers(ctx)
 	if err != nil {
 		slog.Warn("ICE servers indisponíveis", "err", err)
-		return errMediaUnavailable
+		return errMediaUnavailable.WithRef(protocol.RefICE)
 	}
 	out := make([]protocol.ICEServer, len(servers))
 	for i, sv := range servers {

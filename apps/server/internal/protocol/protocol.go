@@ -62,8 +62,11 @@ const (
 	LayerLow  = "low"  // 360p
 )
 
-// RefPublish é o Ref de erros da publicação.
-const RefPublish = "publish"
+// Refs de erros que não são de uma transmissão específica.
+const (
+	RefPublish = "publish" // publicação
+	RefICE     = "ice"     // ice_request
+)
 
 // Códigos de erro.
 const (
