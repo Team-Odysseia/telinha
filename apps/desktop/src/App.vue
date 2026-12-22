@@ -1,0 +1,212 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+
+interface AppLobby {
+  code: string;
+  name: string;
+  nickname: string;
+  canShare: boolean;
+  streaming: boolean;
+}
+interface UiState {
+  paired: boolean;
+  connected: boolean;
+  lobby: AppLobby | null;
+  streaming: "idle" | "starting" | "live";
+  source: string | null;
+  viewers: number;
+  idleWarning: number | null;
+  error: string | null;
+  apiUrl: string;
+}
+interface Source {
+  id: string;
+  kind: "screen" | "window";
+  title: string;
+}
+
+const state = ref<UiState | null>(null);
+const code = ref("");
+const pairing = ref(false);
+const pairError = ref<string | null>(null);
+const sources = ref<Source[]>([]);
+const loadingSources = ref(false);
+const selected = ref<string | null>(null);
+const highlight = ref(false);
+const unlisten: UnlistenFn[] = [];
+
+const screens = computed(() => sources.value.filter((s) => s.kind === "screen"));
+const windows = computed(() => sources.value.filter((s) => s.kind === "window"));
+const canStart = computed(
+  () => !!state.value?.connected && !!state.value.lobby?.canShare && state.value.streaming === "idle" && !!selected.value,
+);
+
+async function loadSources() {
+  loadingSources.value = true;
+  try {
+    sources.value = await invoke<Source[]>("list_sources");
+    if (!sources.value.some((s) => s.id === selected.value)) selected.value = screens.value[0]?.id ?? sources.value[0]?.id ?? null;
+  } finally {
+    loadingSources.value = false;
+  }
+}
+
+async function pair() {
+  pairing.value = true;
+  pairError.value = null;
+  try {
+    await invoke("pair", { code: code.value });
+    code.value = "";
+  } catch (e) {
+    pairError.value = String(e);
+  } finally {
+    pairing.value = false;
+  }
+}
+
+async function start() {
+  if (!selected.value) return;
+  highlight.value = false;
+  try {
+    await invoke("start_stream", { sourceId: selected.value });
+  } catch {
+    /* o erro aparece no estado */
+  }
+}
+
+const stop = () => invoke("stop_stream");
+function unpair() {
+  if (confirm("Desparear este app? Para transmitir de novo, gere um código novo no site.")) invoke("unpair");
+}
+
+onMounted(async () => {
+  state.value = await invoke<UiState>("get_state");
+  unlisten.push(await listen<UiState>("state", (e) => (state.value = e.payload)));
+  unlisten.push(
+    await listen("stream-request", () => {
+      highlight.value = true;
+      loadSources();
+    }),
+  );
+  if (state.value.paired) loadSources();
+});
+onBeforeUnmount(() => unlisten.forEach((u) => u()));
+</script>
+
+<template>
+  <main v-if="state" class="flex h-full flex-col gap-4 p-5">
+    <header class="flex items-center gap-2">
+      <span class="text-2xl font-black"><span class="text-accent">tel</span>inha</span>
+      <span
+        v-if="state.paired"
+        class="ml-auto flex items-center gap-1.5 text-xs"
+        :class="state.connected ? 'text-ok' : 'text-muted'"
+      >
+        <span class="h-2 w-2 rounded-full" :class="state.connected ? 'bg-ok' : 'bg-muted'" />
+        {{ state.connected ? "Conectado" : "Conectando…" }}
+      </span>
+    </header>
+
+    <!-- Pareamento -->
+    <section v-if="!state.paired" class="flex flex-1 flex-col justify-center gap-4">
+      <div>
+        <h1 class="text-lg font-semibold">Parear com o navegador</h1>
+        <p class="mt-1 text-sm text-muted">
+          No site, entre na sala e clique em <strong class="text-text">Transmitir</strong>. Digite aqui o código que aparecer,
+          ou clique em "Abrir no app".
+        </p>
+      </div>
+      <form class="flex flex-col gap-3" @submit.prevent="pair">
+        <input
+          v-model="code"
+          name="code"
+          autofocus
+          autocomplete="off"
+          spellcheck="false"
+          placeholder="K7QM-4TX2"
+          maxlength="12"
+          class="rounded-lg border border-line bg-panel-2 px-3 py-3 text-center font-mono text-2xl tracking-widest uppercase"
+        />
+        <button
+          class="rounded-lg bg-accent px-4 py-2.5 font-semibold text-bg disabled:opacity-50"
+          :disabled="pairing || code.trim().length < 8"
+        >
+          {{ pairing ? "Pareando…" : "Parear" }}
+        </button>
+        <p v-if="pairError || state.error" class="text-sm text-danger">{{ pairError || state.error }}</p>
+      </form>
+    </section>
+
+    <template v-else>
+      <!-- Sala -->
+      <section class="rounded-xl border border-line bg-panel p-4">
+        <template v-if="state.lobby">
+          <p class="text-xs text-muted">Sala</p>
+          <p class="truncate text-lg font-semibold">{{ state.lobby.name }}</p>
+          <p class="text-sm text-muted">como {{ state.lobby.nickname }}</p>
+          <p v-if="!state.lobby.canShare" class="mt-2 text-sm text-danger">
+            Você não tem permissão para transmitir nesta sala. Peça ao dono.
+          </p>
+        </template>
+        <p v-else class="text-sm text-muted">
+          {{ state.connected ? "Entre numa sala pelo navegador." : "Conectando ao servidor…" }}
+        </p>
+      </section>
+
+      <!-- Ao vivo -->
+      <section v-if="state.streaming !== 'idle'" class="flex flex-col gap-3 rounded-xl border border-danger/50 bg-danger/10 p-4">
+        <p class="font-semibold">
+          <template v-if="state.streaming === 'starting'">Conectando…</template>
+          <template v-else>🔴 Ao vivo · 👁 {{ state.viewers }} assistindo</template>
+        </p>
+        <p v-if="state.idleWarning" class="text-sm text-accent-2">
+          Ninguém está assistindo. A transmissão para em {{ state.idleWarning }} s se continuar assim.
+        </p>
+        <button class="rounded-lg bg-danger px-4 py-2 font-semibold text-bg" @click="stop">Parar transmissão</button>
+      </section>
+
+      <!-- Fontes -->
+      <section
+        v-else
+        class="flex min-h-0 flex-1 flex-col gap-2 rounded-xl border bg-panel p-4"
+        :class="highlight ? 'border-accent' : 'border-line'"
+      >
+        <div class="flex items-center">
+          <h2 class="font-semibold">O que transmitir</h2>
+          <button class="ml-auto text-sm text-accent-2 hover:underline" :disabled="loadingSources" @click="loadSources">
+            {{ loadingSources ? "Procurando…" : "Atualizar" }}
+          </button>
+        </div>
+        <div class="min-h-0 flex-1 overflow-y-auto pr-1 text-sm">
+          <p v-if="!sources.length && !loadingSources" class="text-muted">
+            Nada encontrado. No macOS, libere o Telinha em Ajustes do Sistema → Privacidade e Segurança → Gravação de Tela, e
+            abra o app de novo.
+          </p>
+          <p v-if="screens.length" class="mt-1 mb-1 text-xs text-muted uppercase">Telas</p>
+          <label v-for="s in screens" :key="s.id" class="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-panel-2">
+            <input v-model="selected" type="radio" name="source" :value="s.id" />
+            🖥 {{ s.title }}
+          </label>
+          <p v-if="windows.length" class="mt-3 mb-1 text-xs text-muted uppercase">Janelas</p>
+          <label v-for="s in windows" :key="s.id" class="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-panel-2">
+            <input v-model="selected" type="radio" name="source" :value="s.id" />
+            <span class="truncate">🪟 {{ s.title }}</span>
+          </label>
+        </div>
+        <p class="text-xs text-muted">Vídeo em até 720p30. Áudio chega numa próxima versão.</p>
+        <button class="rounded-lg bg-accent px-4 py-2.5 font-semibold text-bg disabled:opacity-50" :disabled="!canStart" @click="start">
+          Transmitir
+        </button>
+      </section>
+
+      <p v-if="state.error" class="text-sm text-danger">{{ state.error }}</p>
+
+      <footer class="flex items-center text-xs text-muted">
+        <span class="truncate">{{ state.apiUrl }}</span>
+        <button class="ml-auto hover:text-danger hover:underline" @click="unpair">Desparear</button>
+      </footer>
+    </template>
+  </main>
+</template>

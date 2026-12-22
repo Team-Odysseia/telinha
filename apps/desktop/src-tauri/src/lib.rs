@@ -1,0 +1,152 @@
+mod capture;
+mod client;
+mod controller;
+mod protocol;
+mod publisher;
+
+use std::sync::Arc;
+
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::TrayIconBuilder;
+use tauri::{AppHandle, Manager, RunEvent, State, WindowEvent};
+use tauri_plugin_deep_link::DeepLinkExt;
+
+use capture::Source;
+use controller::{Controller, UiState, show_window};
+
+/// Endereço do backend, embutido no build (ver build.rs).
+const API_URL: &str = env!("TELINHA_API_URL");
+
+type Ctrl<'a> = State<'a, Arc<Controller>>;
+
+#[tauri::command]
+async fn get_state(ctrl: Ctrl<'_>) -> Result<UiState, String> {
+    Ok(ctrl.snapshot())
+}
+
+#[tauri::command]
+async fn pair(code: String, ctrl: Ctrl<'_>) -> Result<(), String> {
+    ctrl.inner().pair(&code).await
+}
+
+#[tauri::command]
+async fn unpair(ctrl: Ctrl<'_>) -> Result<(), String> {
+    ctrl.inner().stop_stream().await;
+    ctrl.forget_token();
+    Ok(())
+}
+
+#[tauri::command]
+async fn list_sources() -> Result<Vec<Source>, String> {
+    tauri::async_runtime::spawn_blocking(capture::list_sources).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn start_stream(source_id: String, ctrl: Ctrl<'_>) -> Result<(), String> {
+    ctrl.inner().start_stream(source_id).await
+}
+
+#[tauri::command]
+async fn stop_stream(ctrl: Ctrl<'_>) -> Result<(), String> {
+    ctrl.inner().stop_stream().await;
+    Ok(())
+}
+
+fn pair_from_links(ctrl: &Arc<Controller>, links: impl IntoIterator<Item = String>) {
+    for l in links {
+        if let Some(code) = protocol::code_from_link(&l) {
+            let c = ctrl.clone();
+            show_window(&c.app);
+            tauri::async_runtime::spawn(async move {
+                if let Err(e) = c.pair(&code).await {
+                    c.on_error(e).await;
+                }
+            });
+        }
+    }
+}
+
+struct StderrLog;
+impl log::Log for StderrLog {
+    fn enabled(&self, m: &log::Metadata) -> bool {
+        m.level() <= log::Level::Info
+    }
+    fn log(&self, r: &log::Record) {
+        if self.enabled(r.metadata()) && r.target().starts_with("telinha") {
+            eprintln!("[telinha] {} {}", r.level(), r.args());
+        }
+    }
+    fn flush(&self) {}
+}
+
+fn tray(app: &AppHandle) -> tauri::Result<()> {
+    let open = MenuItem::with_id(app, "open", "Abrir Telinha", true, None::<&str>)?;
+    let stop = MenuItem::with_id(app, "stop", "Parar transmissão", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Sair", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&open, &stop, &quit])?;
+    TrayIconBuilder::with_id("telinha")
+        .icon(app.default_window_icon().cloned().expect("ícone"))
+        .tooltip("Telinha")
+        .menu(&menu)
+        .on_menu_event(|app, e| match e.id.as_ref() {
+            "open" => show_window(app),
+            "stop" => {
+                let c = app.state::<Arc<Controller>>().inner().clone();
+                tauri::async_runtime::spawn(async move { c.stop_stream().await });
+            }
+            "quit" => app.exit(0),
+            _ => {}
+        })
+        .build(app)?;
+    Ok(())
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let _ = log::set_logger(&StderrLog).map(|()| log::set_max_level(log::LevelFilter::Info));
+    let args: Vec<String> = std::env::args().collect();
+    let arg = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1).cloned());
+    let pair_code = arg("--pair");
+    let autostart = arg("--autostart");
+
+    let app = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            show_window(app);
+            let c = app.state::<Arc<Controller>>().inner().clone();
+            pair_from_links(&c, argv);
+        }))
+        .plugin(tauri_plugin_deep_link::init())
+        .plugin(tauri_plugin_store::Builder::new().build())
+        .setup(move |app| {
+            let ctrl = Controller::new(app.handle().clone(), API_URL.to_string(), autostart.clone());
+            app.manage(ctrl.clone());
+            let c = ctrl.clone();
+            app.deep_link().on_open_url(move |ev| pair_from_links(&c, ev.urls().into_iter().map(|u| u.to_string())));
+            if let Ok(Some(urls)) = app.deep_link().get_current() {
+                pair_from_links(&ctrl, urls.into_iter().map(|u| u.to_string()));
+            }
+            if let Some(code) = pair_code.clone() {
+                pair_from_links(&ctrl, [format!("telinha://pair?code={code}")]);
+            }
+            tray(app.handle())?;
+            log::info!("backend: {API_URL}");
+            tauri::async_runtime::spawn(client::run(ctrl));
+            Ok(())
+        })
+        .on_window_event(|w, e| {
+            if let WindowEvent::CloseRequested { api, .. } = e {
+                let _ = w.hide();
+                api.prevent_close();
+            }
+        })
+        .invoke_handler(tauri::generate_handler![get_state, pair, unpair, list_sources, start_stream, stop_stream])
+        .build(tauri::generate_context!())
+        .expect("erro ao iniciar o Telinha");
+    app.run(|app, ev| {
+        #[cfg(target_os = "macos")]
+        if let RunEvent::Reopen { .. } = ev {
+            show_window(app);
+        }
+        let _ = (app, ev);
+    });
+}
