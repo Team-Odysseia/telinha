@@ -320,3 +320,266 @@ func TestIceRequest(t *testing.T) {
 	x.e.media.Fail("ICEServers")
 	wantErr(t, handle(x.sb, protocol.TypeICERequest, struct{}{}), protocol.ErrMediaUnavailable)
 }
+
+// watchReady faz c assistir à transmissão de b até watch_ready.
+func watchReady(t *testing.T, x *trio, s *Session, conn *FakeConn, streamID, layer string) {
+	t.Helper()
+	if err := handle(s, protocol.TypeWatch, protocol.WatchRequest{StreamID: streamID, Layer: layer}); err != nil {
+		t.Fatalf("watch: %v", err)
+	}
+	var off protocol.WatchOffer
+	if !conn.Last(t, protocol.TypeWatchOffer, &off) || off.StreamID != streamID {
+		t.Fatalf("watch_offer = %+v", off)
+	}
+	if err := handle(s, protocol.TypeWatchAnswer, protocol.WatchAnswer{StreamID: streamID, Answer: "ANS"}); err != nil {
+		t.Fatalf("watch_answer: %v", err)
+	}
+}
+
+func viewersOf(t *testing.T, c *FakeConn) protocol.StreamViewers {
+	t.Helper()
+	var v protocol.StreamViewers
+	if !c.Last(t, protocol.TypeStreamViewers, &v) {
+		t.Fatal("stream_viewers não recebido")
+	}
+	return v
+}
+
+func TestWatchFlow(t *testing.T) {
+	x := newTrio(t)
+	startStream(t, x.sb, true)
+	id := streamOf(t, x.cc).ID
+	pubSession := x.e.media.Calls("Publish")[0].Session
+	if err := handle(x.sc, protocol.TypeWatch, protocol.WatchRequest{StreamID: id, Layer: protocol.LayerHigh}); err != nil {
+		t.Fatal(err)
+	}
+	subs := x.e.media.Calls("Subscribe")
+	if len(subs) != 1 || len(subs[0].Remote) != 2 {
+		t.Fatalf("Subscribe = %+v", subs)
+	}
+	v, a := subs[0].Remote[0], subs[0].Remote[1]
+	if v.SessionID != pubSession || v.TrackName != "video" || v.PreferredRid != "a" || a.TrackName != "audio" || a.PreferredRid != "" {
+		t.Fatalf("tracks = %+v", subs[0].Remote)
+	}
+	var off protocol.WatchOffer
+	if !x.cc.Last(t, protocol.TypeWatchOffer, &off) || off.StreamID != id || off.Offer != "OFFER:"+subs[0].Session {
+		t.Fatalf("watch_offer = %+v", off)
+	}
+	if x.ca.Count(protocol.TypeStreamViewers) != 0 {
+		t.Fatal("ainda não deveria contar como espectador")
+	}
+	if err := handle(x.sc, protocol.TypeWatchAnswer, protocol.WatchAnswer{StreamID: id, Answer: "ANS"}); err != nil {
+		t.Fatal(err)
+	}
+	rn := x.e.media.Calls("Renegotiate")
+	if len(rn) != 1 || rn[0].Session != subs[0].Session || rn[0].Arg != "ANS" {
+		t.Fatalf("Renegotiate = %+v", rn)
+	}
+	var ready protocol.StreamRef
+	if !x.cc.Last(t, protocol.TypeWatchReady, &ready) || ready.StreamID != id {
+		t.Fatalf("watch_ready = %+v", ready)
+	}
+	for _, c := range []*FakeConn{x.ca, x.cb, x.cc} {
+		if v := viewersOf(t, c); v.StreamID != id || v.Viewers != 1 {
+			t.Fatalf("stream_viewers = %+v", v)
+		}
+	}
+	_, nd := x.e.mustJoin(t, "SALA0001", newDev())
+	var rs protocol.RoomState
+	nd.Last(t, protocol.TypeRoomState, &rs)
+	if len(rs.Streams) != 1 || rs.Streams[0].Viewers != 1 {
+		t.Fatalf("room_state.streams = %+v", rs.Streams)
+	}
+}
+
+func TestWatchLowUsesRidBAndNoAudioWhenAbsent(t *testing.T) {
+	x := newTrio(t)
+	startStream(t, x.sb, false)
+	id := streamOf(t, x.cc).ID
+	if err := handle(x.sc, protocol.TypeWatch, protocol.WatchRequest{StreamID: id, Layer: protocol.LayerLow}); err != nil {
+		t.Fatal(err)
+	}
+	r := x.e.media.Calls("Subscribe")[0].Remote
+	if len(r) != 1 || r[0].PreferredRid != "b" {
+		t.Fatalf("tracks = %+v", r)
+	}
+}
+
+func TestWatchInvalidLayerRejected(t *testing.T) {
+	x := newTrio(t)
+	startStream(t, x.sb, false)
+	id := streamOf(t, x.cc).ID
+	wantRef(t, handle(x.sc, protocol.TypeWatch, protocol.WatchRequest{StreamID: id, Layer: "4k"}), protocol.ErrInvalidRequest, id)
+}
+
+func TestWatchOwnStreamRejected(t *testing.T) {
+	x := newTrio(t)
+	startStream(t, x.sb, false)
+	id := streamOf(t, x.cb).ID
+	wantRef(t, handle(x.sb, protocol.TypeWatch, protocol.WatchRequest{StreamID: id, Layer: protocol.LayerHigh}), protocol.ErrInvalidRequest, id)
+}
+
+func TestWatchUnknownStream(t *testing.T) {
+	x := newTrio(t)
+	wantRef(t, handle(x.sc, protocol.TypeWatch, protocol.WatchRequest{StreamID: "nope", Layer: protocol.LayerHigh}), protocol.ErrStreamNotFound, "nope")
+	// Transmissão ainda não pronta também não pode ser assistida.
+	if err := handle(x.sb, protocol.TypeStreamStart, protocol.StreamStart{Offer: "O", VideoMid: "0"}); err != nil {
+		t.Fatal(err)
+	}
+	x.e.env.mgr.rooms["SALA0001"].mu.Lock()
+	id := x.e.env.mgr.rooms["SALA0001"].byOwner[x.b].id
+	x.e.env.mgr.rooms["SALA0001"].mu.Unlock()
+	wantRef(t, handle(x.sc, protocol.TypeWatch, protocol.WatchRequest{StreamID: id, Layer: protocol.LayerHigh}), protocol.ErrStreamNotFound, id)
+}
+
+func TestWatchTwiceRejected(t *testing.T) {
+	x := newTrio(t)
+	startStream(t, x.sb, false)
+	id := streamOf(t, x.cc).ID
+	watchReady(t, x, x.sc, x.cc, id, protocol.LayerHigh)
+	wantRef(t, handle(x.sc, protocol.TypeWatch, protocol.WatchRequest{StreamID: id, Layer: protocol.LayerHigh}), protocol.ErrInvalidRequest, id)
+}
+
+func TestSetLayerCallsUpdate(t *testing.T) {
+	x := newTrio(t)
+	startStream(t, x.sb, false)
+	id := streamOf(t, x.cc).ID
+	watchReady(t, x, x.sc, x.cc, id, protocol.LayerHigh)
+	sess := x.e.media.Calls("Subscribe")[0].Session
+	if err := handle(x.sc, protocol.TypeSetLayer, protocol.WatchRequest{StreamID: id, Layer: protocol.LayerLow}); err != nil {
+		t.Fatal(err)
+	}
+	sl := x.e.media.Calls("SetLayer")
+	if len(sl) != 1 || sl[0].Session != sess || sl[0].Mids[0] != "video-"+sess || sl[0].Arg != "b" {
+		t.Fatalf("SetLayer = %+v", sl)
+	}
+	// Mesma camada: não chama de novo.
+	if err := handle(x.sc, protocol.TypeSetLayer, protocol.WatchRequest{StreamID: id, Layer: protocol.LayerLow}); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(x.e.media.Calls("SetLayer")); n != 1 {
+		t.Fatalf("SetLayer chamado %d vezes", n)
+	}
+	wantRef(t, handle(x.sb, protocol.TypeSetLayer, protocol.WatchRequest{StreamID: id, Layer: protocol.LayerHigh}), protocol.ErrStreamNotFound, id)
+}
+
+func TestUnwatchClosesAndCounts(t *testing.T) {
+	x := newTrio(t)
+	startStream(t, x.sb, true)
+	id := streamOf(t, x.cc).ID
+	watchReady(t, x, x.sc, x.cc, id, protocol.LayerHigh)
+	sess := x.e.media.Calls("Subscribe")[0].Session
+	if err := handle(x.sc, protocol.TypeUnwatch, protocol.StreamRef{StreamID: id}); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, func() bool { return x.e.media.Closed(sess) })
+	for _, c := range x.e.media.Calls("CloseTracks") {
+		if c.Session == sess && len(c.Mids) != 2 {
+			t.Fatalf("mids fechados = %v", c.Mids)
+		}
+	}
+	if v := viewersOf(t, x.cb); v.Viewers != 0 {
+		t.Fatalf("stream_viewers = %+v", v)
+	}
+	// Pode voltar a assistir.
+	watchReady(t, x, x.sc, x.cc, id, protocol.LayerHigh)
+}
+
+func TestStreamEndsDuringNegotiation(t *testing.T) {
+	x := newTrio(t)
+	startStream(t, x.sb, false)
+	id := streamOf(t, x.cc).ID
+	if err := handle(x.sc, protocol.TypeWatch, protocol.WatchRequest{StreamID: id, Layer: protocol.LayerHigh}); err != nil {
+		t.Fatal(err)
+	}
+	sess := x.e.media.Calls("Subscribe")[0].Session
+	if err := handle(x.sb, protocol.TypeStreamStop, struct{}{}); err != nil {
+		t.Fatal(err)
+	}
+	var we protocol.WatchEnded
+	if !x.cc.Last(t, protocol.TypeWatchEnded, &we) || we.StreamID != id || we.Reason != protocol.ReasonStopped {
+		t.Fatalf("watch_ended = %+v", we)
+	}
+	eventually(t, func() bool { return x.e.media.Closed(sess) })
+	wantRef(t, handle(x.sc, protocol.TypeWatchAnswer, protocol.WatchAnswer{StreamID: id, Answer: "A"}), protocol.ErrStreamNotFound, id)
+	if n := len(x.e.media.Calls("Renegotiate")); n != 0 {
+		t.Fatalf("Renegotiate chamado %d vezes", n)
+	}
+}
+
+func TestStreamEndsWhileSubscribeBlocks(t *testing.T) {
+	x := newTrio(t)
+	startStream(t, x.sb, false)
+	id := streamOf(t, x.cc).ID
+	release := x.e.media.Block("Subscribe")
+	done := make(chan *protocol.Error, 1)
+	go func() {
+		done <- handle(x.sc, protocol.TypeWatch, protocol.WatchRequest{StreamID: id, Layer: protocol.LayerHigh})
+	}()
+	eventually(t, func() bool { return len(x.e.media.Calls("Subscribe")) == 1 })
+	if err := handle(x.sb, protocol.TypeStreamStop, struct{}{}); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	wantRef(t, <-done, protocol.ErrStreamNotFound, id)
+	sess := x.e.media.Calls("Subscribe")[0].Session
+	eventually(t, func() bool { return x.e.media.Closed(sess) })
+	if x.cc.Count(protocol.TypeWatchOffer) != 0 {
+		t.Fatal("não deveria mandar watch_offer")
+	}
+}
+
+func TestWatcherLeaveClosesWatches(t *testing.T) {
+	x := newTrio(t)
+	startStream(t, x.sb, false)
+	id := streamOf(t, x.cc).ID
+	watchReady(t, x, x.sc, x.cc, id, protocol.LayerHigh)
+	sess := x.e.media.Calls("Subscribe")[0].Session
+	x.sc.Leave()
+	eventually(t, func() bool { return x.e.media.Closed(sess) })
+	if v := viewersOf(t, x.cb); v.Viewers != 0 {
+		t.Fatalf("stream_viewers = %+v", v)
+	}
+}
+
+func TestWatcherReplacedTabClosesWatches(t *testing.T) {
+	x := newTrio(t)
+	startStream(t, x.sb, false)
+	id := streamOf(t, x.cc).ID
+	watchReady(t, x, x.sc, x.cc, id, protocol.LayerHigh)
+	sess := x.e.media.Calls("Subscribe")[0].Session
+	x.e.mustJoin(t, "SALA0001", x.c)
+	eventually(t, func() bool { return x.e.media.Closed(sess) })
+	if v := viewersOf(t, x.cb); v.Viewers != 0 {
+		t.Fatalf("stream_viewers = %+v", v)
+	}
+}
+
+func TestRenegotiateFailure(t *testing.T) {
+	x := newTrio(t)
+	startStream(t, x.sb, false)
+	id := streamOf(t, x.cc).ID
+	if err := handle(x.sc, protocol.TypeWatch, protocol.WatchRequest{StreamID: id, Layer: protocol.LayerHigh}); err != nil {
+		t.Fatal(err)
+	}
+	sess := x.e.media.Calls("Subscribe")[0].Session
+	x.e.media.Fail("Renegotiate")
+	wantRef(t, handle(x.sc, protocol.TypeWatchAnswer, protocol.WatchAnswer{StreamID: id, Answer: "A"}), protocol.ErrMediaUnavailable, id)
+	eventually(t, func() bool { return x.e.media.Closed(sess) })
+	x.e.media.mu.Lock()
+	delete(x.e.media.fail, "Renegotiate")
+	x.e.media.mu.Unlock()
+	watchReady(t, x, x.sc, x.cc, id, protocol.LayerHigh)
+}
+
+func TestSubscribeFailureReleasesWatch(t *testing.T) {
+	x := newTrio(t)
+	startStream(t, x.sb, false)
+	id := streamOf(t, x.cc).ID
+	x.e.media.Fail("Subscribe")
+	wantRef(t, handle(x.sc, protocol.TypeWatch, protocol.WatchRequest{StreamID: id, Layer: protocol.LayerHigh}), protocol.ErrMediaUnavailable, id)
+	x.e.media.mu.Lock()
+	delete(x.e.media.fail, "Subscribe")
+	x.e.media.mu.Unlock()
+	watchReady(t, x, x.sc, x.cc, id, protocol.LayerHigh)
+}

@@ -164,6 +164,7 @@ func (r *Room) enter(p JoinParams, flagged bool) (*Session, *protocol.Error) {
 		if st := r.byOwner[existing.id]; st != nil {
 			r.endStreamLocked(st, protocol.ReasonReplaced)
 		}
+		r.removeWatchesOfLocked(existing.id)
 		existing.session.left = true
 		existing.conn.Send(protocol.Make(protocol.TypeRemoved, protocol.Removed{Reason: protocol.ReasonReplaced}))
 		existing.conn.Close(protocol.ReasonReplaced)
@@ -204,6 +205,7 @@ func (r *Room) removeLocked(m *member, reason string) {
 		r.endStreamLocked(st, reason)
 	}
 	delete(r.members, m.id)
+	r.removeWatchesOfLocked(m.id)
 	if reason == protocol.ReasonLeft {
 		now := r.mgr.clock.Now()
 		for id, t := range r.recentLeft {

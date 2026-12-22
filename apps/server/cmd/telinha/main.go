@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jonboulle/clockwork"
 
+	"github.com/Team-Odysseia/telinha/apps/server/internal/cloudflare"
 	"github.com/Team-Odysseia/telinha/apps/server/internal/config"
 	"github.com/Team-Odysseia/telinha/apps/server/internal/db"
 	"github.com/Team-Odysseia/telinha/apps/server/internal/httpapi"
@@ -56,11 +57,24 @@ func run() error {
 
 	ids := identity.NewStore(pool)
 	lobbies := lobby.NewPgStore(pool)
+	cf := cloudflare.New(cloudflare.Config{
+		AppID: cfg.CloudflareAppID, AppToken: cfg.CloudflareAppToken,
+		TurnKeyID: cfg.CloudflareTurnKeyID, TurnToken: cfg.CloudflareTurnKeyToken,
+	})
+	if cfg.CloudflareAppID == "" || cfg.CloudflareTurnKeyID == "" {
+		slog.Warn("Cloudflare Realtime não configurado: transmissões indisponíveis")
+	}
+	if cfg.DevBrowserPublish {
+		slog.Warn("DEV_BROWSER_PUBLISH ligado: o navegador pode transmitir (só desenvolvimento)")
+	}
 	mgr := room.NewManager(lobbies, clockwork.NewRealClock(), room.Options{
 		EmptyGrace:         cfg.LobbyEmptyGrace,
 		PasswordAttempts:   5,
 		IPPasswordAttempts: 20,
 		PasswordWindow:     5 * time.Minute,
+		Media:              cf,
+		DevBrowserPublish:  cfg.DevBrowserPublish,
+		ReadyTimeout:       15 * time.Second,
 	})
 	defer mgr.Shutdown()
 	if err := mgr.Recover(ctx); err != nil {

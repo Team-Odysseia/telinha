@@ -335,8 +335,215 @@ func (r *Room) streamsInfoLocked() []protocol.StreamInfo {
 	return out
 }
 
-// Assistir (implementado na Task 4).
-func (s *Session) watch(context.Context, json.RawMessage) *protocol.Error       { return errInvalid }
-func (s *Session) watchAnswer(context.Context, json.RawMessage) *protocol.Error { return errInvalid }
-func (s *Session) setLayer(context.Context, json.RawMessage) *protocol.Error    { return errInvalid }
-func (s *Session) unwatch(json.RawMessage) *protocol.Error                      { return errInvalid }
+var layerRid = map[string]string{protocol.LayerHigh: "a", protocol.LayerLow: "b"}
+
+func (s *Session) watch(ctx context.Context, payload json.RawMessage) *protocol.Error {
+	r := s.room
+	var req protocol.WatchRequest
+	if json.Unmarshal(payload, &req) != nil || req.StreamID == "" {
+		return errInvalid
+	}
+	ref := req.StreamID
+	rid, ok := layerRid[req.Layer]
+	if !ok {
+		return errInvalid.WithRef(ref)
+	}
+	media := r.mgr.opts.Media
+	if media == nil {
+		return errMediaUnavailable.WithRef(ref)
+	}
+
+	r.mu.Lock()
+	if r.activeLocked(s) == nil {
+		r.mu.Unlock()
+		return errInvalid.WithRef(ref)
+	}
+	st := r.streams[req.StreamID]
+	if st == nil || !st.ready {
+		r.mu.Unlock()
+		return errStreamNotFound.WithRef(ref)
+	}
+	if st.owner == s.id || st.watchers[s.id] != nil {
+		r.mu.Unlock()
+		return errInvalid.WithRef(ref)
+	}
+	w := &watch{layer: req.Layer}
+	st.watchers[s.id] = w
+	pubSession, hasAudio := st.session, st.hasAudio
+	r.mu.Unlock()
+
+	tracks := []cloudflare.RemoteTrack{{SessionID: pubSession, TrackName: trackVideo, PreferredRid: rid}}
+	if hasAudio {
+		tracks = append(tracks, cloudflare.RemoteTrack{SessionID: pubSession, TrackName: trackAudio})
+	}
+	session, err := media.NewSession(ctx)
+	var sub cloudflare.Subscription
+	if err == nil {
+		sub, err = media.Subscribe(ctx, session, tracks)
+	}
+	if err == nil && sub.OfferSDP == "" {
+		err = errNoOffer
+	}
+	var mids []string
+	for _, m := range sub.Mids {
+		mids = append(mids, m)
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if w.gone {
+		r.closeAsync([]closeJob{{session, mids}})
+		return errStreamNotFound.WithRef(ref)
+	}
+	if err != nil {
+		slog.Warn("falha ao assinar na Cloudflare", "err", err)
+		delete(st.watchers, s.id)
+		r.closeAsync([]closeJob{{session, mids}})
+		return errMediaUnavailable.WithRef(ref)
+	}
+	w.session, w.videoMid, w.mids = session, sub.Mids[trackVideo], mids
+	if m := r.activeLocked(s); m != nil {
+		m.conn.Send(protocol.Make(protocol.TypeWatchOffer, protocol.WatchOffer{StreamID: st.id, Offer: sub.OfferSDP}))
+	}
+	return nil
+}
+
+var errNoOffer = errorString("cloudflare: assinatura sem oferta SDP")
+
+type errorString string
+
+func (e errorString) Error() string { return string(e) }
+
+// watchLocked devolve a transmissão e a assinatura negociada de s, se existirem.
+func (r *Room) watchLocked(s *Session, streamID string) (*stream, *watch) {
+	if r.activeLocked(s) == nil {
+		return nil, nil
+	}
+	st := r.streams[streamID]
+	if st == nil {
+		return nil, nil
+	}
+	w := st.watchers[s.id]
+	if w == nil || w.gone || w.session == "" {
+		return nil, nil
+	}
+	return st, w
+}
+
+func (s *Session) watchAnswer(ctx context.Context, payload json.RawMessage) *protocol.Error {
+	r := s.room
+	var req protocol.WatchAnswer
+	if json.Unmarshal(payload, &req) != nil || req.StreamID == "" || req.Answer == "" {
+		return errInvalid
+	}
+	ref := req.StreamID
+	r.mu.Lock()
+	st, w := r.watchLocked(s, req.StreamID)
+	if w == nil {
+		r.mu.Unlock()
+		return errStreamNotFound.WithRef(ref)
+	}
+	if w.ready {
+		r.mu.Unlock()
+		return errInvalid.WithRef(ref)
+	}
+	session := w.session
+	r.mu.Unlock()
+
+	err := r.mgr.opts.Media.Renegotiate(ctx, session, req.Answer)
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if w.gone {
+		return errStreamNotFound.WithRef(ref)
+	}
+	if err != nil {
+		slog.Warn("falha ao renegociar na Cloudflare", "err", err)
+		r.removeWatchLocked(st, s.id, w)
+		return errMediaUnavailable.WithRef(ref)
+	}
+	w.ready = true
+	if m := r.activeLocked(s); m != nil {
+		m.conn.Send(protocol.Make(protocol.TypeWatchReady, protocol.StreamRef{StreamID: st.id}))
+	}
+	r.broadcastViewersLocked(st)
+	return nil
+}
+
+func (s *Session) setLayer(ctx context.Context, payload json.RawMessage) *protocol.Error {
+	r := s.room
+	var req protocol.WatchRequest
+	if json.Unmarshal(payload, &req) != nil || req.StreamID == "" {
+		return errInvalid
+	}
+	ref := req.StreamID
+	rid, ok := layerRid[req.Layer]
+	if !ok {
+		return errInvalid.WithRef(ref)
+	}
+	r.mu.Lock()
+	_, w := r.watchLocked(s, req.StreamID)
+	if w == nil {
+		r.mu.Unlock()
+		return errStreamNotFound.WithRef(ref)
+	}
+	if w.layer == req.Layer {
+		r.mu.Unlock()
+		return nil
+	}
+	session, mid := w.session, w.videoMid
+	r.mu.Unlock()
+
+	if err := r.mgr.opts.Media.SetLayer(ctx, session, mid, rid); err != nil {
+		slog.Warn("falha ao trocar camada na Cloudflare", "err", err)
+		return errMediaUnavailable.WithRef(ref)
+	}
+	r.mu.Lock()
+	w.layer = req.Layer
+	r.mu.Unlock()
+	return nil
+}
+
+func (s *Session) unwatch(payload json.RawMessage) *protocol.Error {
+	r := s.room
+	var req protocol.StreamRef
+	if json.Unmarshal(payload, &req) != nil || req.StreamID == "" {
+		return errInvalid
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.activeLocked(s) == nil {
+		return errInvalid.WithRef(req.StreamID)
+	}
+	st := r.streams[req.StreamID]
+	if st == nil || st.watchers[s.id] == nil {
+		return errStreamNotFound.WithRef(req.StreamID)
+	}
+	r.removeWatchLocked(st, s.id, st.watchers[s.id])
+	return nil
+}
+
+// removeWatchLocked encerra a assinatura de id e atualiza a contagem.
+func (r *Room) removeWatchLocked(st *stream, id uuid.UUID, w *watch) {
+	w.gone = true
+	delete(st.watchers, id)
+	if w.session != "" {
+		r.closeAsync([]closeJob{{w.session, w.mids}})
+	}
+	if w.ready && st.ready && !st.ended {
+		r.broadcastViewersLocked(st)
+	}
+}
+
+// removeWatchesOfLocked encerra todas as assinaturas de um membro que saiu.
+func (r *Room) removeWatchesOfLocked(id uuid.UUID) {
+	for _, st := range r.streams {
+		if w := st.watchers[id]; w != nil {
+			r.removeWatchLocked(st, id, w)
+		}
+	}
+}
+
+func (r *Room) broadcastViewersLocked(st *stream) {
+	r.broadcast(protocol.Make(protocol.TypeStreamViewers, protocol.StreamViewers{StreamID: st.id, Viewers: st.viewers()}), uuid.Nil)
+}
