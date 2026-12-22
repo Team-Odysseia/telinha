@@ -43,6 +43,12 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("config: %w", err)
 	}
+	if cfg.ClientIPHeader == "" && os.Getenv("RAILWAY_ENVIRONMENT") != "" {
+		slog.Warn("CLIENT_IP_HEADER vazio atrás do proxy do Railway: todos vão parecer ter o mesmo IP (use X-Real-IP)")
+	}
+	if cfg.DevBrowserPublish && os.Getenv("RAILWAY_ENVIRONMENT") != "" {
+		slog.Warn("DEV_BROWSER_PUBLISH ligado em produção: qualquer navegador pode transmitir")
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
