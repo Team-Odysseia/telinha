@@ -35,6 +35,7 @@ export default defineConfig({
         LOBBY_EMPTY_GRACE: "2s",
         LOBBY_CREATE_LIMIT: "1000",
         DEV_BROWSER_PUBLISH: "true",
+        ADMIN_SECRET: "segredo-e2e",
       },
     },
     {
