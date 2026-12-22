@@ -20,6 +20,12 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.LobbyCreateLimit != 5 {
 		t.Errorf("LobbyCreateLimit = %d, want 5", cfg.LobbyCreateLimit)
 	}
+	if cfg.DevBrowserPublish {
+		t.Error("DevBrowserPublish deveria ser false por padrão")
+	}
+	if cfg.CloudflareAppID != "" || cfg.CloudflareAppToken != "" || cfg.CloudflareTurnKeyID != "" || cfg.CloudflareTurnKeyToken != "" {
+		t.Error("campos da Cloudflare deveriam ser vazios por padrão")
+	}
 	if cfg.LobbyEmptyGrace != 60*time.Second {
 		t.Errorf("LobbyEmptyGrace = %v, want 60s", cfg.LobbyEmptyGrace)
 	}

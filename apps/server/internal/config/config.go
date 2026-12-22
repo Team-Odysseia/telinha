@@ -16,6 +16,13 @@ type Config struct {
 	DefaultMaxMembers int           `env:"DEFAULT_MAX_MEMBERS" envDefault:"15"`
 	LobbyCreateLimit  int           `env:"LOBBY_CREATE_LIMIT" envDefault:"5"` // salas por minuto por IP
 	LobbyEmptyGrace   time.Duration `env:"LOBBY_EMPTY_GRACE" envDefault:"60s"`
+
+	CloudflareAppID        string `env:"CLOUDFLARE_REALTIME_APP_ID"`
+	CloudflareAppToken     string `env:"CLOUDFLARE_REALTIME_APP_TOKEN"`
+	CloudflareTurnKeyID    string `env:"CLOUDFLARE_TURN_KEY_ID"`
+	CloudflareTurnKeyToken string `env:"CLOUDFLARE_TURN_KEY_API_TOKEN"`
+	// Permite publicar pelo WebSocket do navegador (só desenvolvimento, até o app existir).
+	DevBrowserPublish bool `env:"DEV_BROWSER_PUBLISH" envDefault:"false"`
 }
 
 // Load lê a configuração do ambiente.
