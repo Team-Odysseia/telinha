@@ -48,6 +48,10 @@ type stream struct {
 	startedAt  time.Time
 	readyTimer clockwork.Timer
 	watchers   map[uuid.UUID]*watch
+
+	// Corte por ociosidade (sem espectadores).
+	idleWarnTimer, idleStopTimer clockwork.Timer
+	idleGen                      int
 }
 
 // watch é a assinatura de um membro a uma transmissão.
@@ -256,6 +260,7 @@ func (s *Session) streamReady() *protocol.Error {
 	}
 	st.startedAt = r.mgr.clock.Now()
 	r.broadcast(protocol.Make(protocol.TypeStreamStarted, st.info()), uuid.Nil)
+	r.updateIdleLocked(st)
 	return nil
 }
 
@@ -290,6 +295,7 @@ func (r *Room) endStreamLocked(st *stream, reason string) {
 	if st.readyTimer != nil {
 		st.readyTimer.Stop()
 	}
+	r.stopIdleLocked(st)
 	ended := protocol.Make(protocol.TypeStreamEnded, protocol.StreamEnded{StreamID: st.id, Reason: reason})
 	if st.ready {
 		r.broadcast(ended, uuid.Nil)
@@ -562,6 +568,66 @@ func (r *Room) removeWatchesOfLocked(id uuid.UUID) {
 
 func (r *Room) broadcastViewersLocked(st *stream) {
 	r.broadcast(protocol.Make(protocol.TypeStreamViewers, protocol.StreamViewers{StreamID: st.id, Viewers: st.viewers()}), uuid.Nil)
+	r.updateIdleLocked(st)
+}
+
+// updateIdleLocked liga a contagem de ociosidade quando a transmissão fica
+// sem espectadores e desliga quando alguém assiste.
+func (r *Room) updateIdleLocked(st *stream) {
+	if st.ended || !st.ready {
+		return
+	}
+	if st.viewers() > 0 {
+		r.stopIdleLocked(st)
+		return
+	}
+	if st.idleStopTimer != nil {
+		return // já contando
+	}
+	warn, stop := r.mgr.idleDurations()
+	gen := st.idleGen
+	st.idleWarnTimer = r.mgr.clock.AfterFunc(warn, func() {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		if st.ended || st.idleGen != gen {
+			return
+		}
+		if m := r.members[st.owner]; m != nil {
+			left := int((stop - warn) / time.Second)
+			m.conn.Send(protocol.Make(protocol.TypeStreamIdleWarning, protocol.StreamIdleWarning{StreamID: st.id, SecondsLeft: left}))
+		}
+	})
+	st.idleStopTimer = r.mgr.clock.AfterFunc(stop, func() {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		if st.ended || st.idleGen != gen {
+			return
+		}
+		r.endStreamLocked(st, protocol.ReasonIdle)
+	})
+}
+
+func (r *Room) stopIdleLocked(st *stream) {
+	st.idleGen++
+	if st.idleWarnTimer != nil {
+		st.idleWarnTimer.Stop()
+		st.idleWarnTimer = nil
+	}
+	if st.idleStopTimer != nil {
+		st.idleStopTimer.Stop()
+		st.idleStopTimer = nil
+	}
+}
+
+func (m *Manager) idleDurations() (warn, stop time.Duration) {
+	warn, stop = m.opts.IdleWarn, m.opts.IdleStop
+	if warn <= 0 {
+		warn = 4 * time.Minute
+	}
+	if stop <= warn {
+		stop = warn + time.Minute
+	}
+	return warn, stop
 }
 
 // ── Orçamento ──────────────────────────────────────────────

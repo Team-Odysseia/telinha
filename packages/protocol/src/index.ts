@@ -152,6 +152,10 @@ export const TypeWatchReady = "watch_ready";
  */
 export const TypeWatchEnded = "watch_ended";
 /**
+ * Tipos de mensagem enviados pelo servidor.
+ */
+export const TypeStreamIdleWarning = "stream_idle_warning";
+/**
  * Camadas de vídeo (simulcast).
  */
 export const LayerHigh = "high"; // 720p
@@ -263,6 +267,10 @@ export const ReasonFailed = "failed";
  * Motivos de saída/remoção.
  */
 export const ReasonBudgetLocked = "budget_locked";
+/**
+ * Motivos de saída/remoção.
+ */
+export const ReasonIdle = "idle";
 /**
  * JoinRequest é a primeira mensagem do cliente.
  */
@@ -398,6 +406,14 @@ export interface WatchOffer {
 export interface WatchAnswer {
   streamId: string;
   answer: string;
+}
+/**
+ * StreamIdleWarning avisa quem transmite que ninguém está assistindo e que a
+ * transmissão vai parar em SecondsLeft segundos.
+ */
+export interface StreamIdleWarning {
+  streamId: string;
+  secondsLeft: number /* int */;
 }
 /**
  * UsageReport é o total de bytes recebidos (cumulativo) numa assinatura,

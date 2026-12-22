@@ -124,3 +124,64 @@ func TestQualityCap360MapsHighToB(t *testing.T) {
 	x.e.clock.Advance(10 * time.Second)
 	eventually(t, func() bool { return b.Total() == 10*75_000 })
 }
+
+func newIdleTrio(t *testing.T) *trio {
+	t.Helper()
+	x := newTrio(t)
+	x.e.mgr.Shutdown()
+	s := x.e.store
+	c := clockwork.NewFakeClock()
+	m := NewManager(s, c, Options{
+		EmptyGrace: 60 * time.Second, PasswordAttempts: 5, IPPasswordAttempts: 20, PasswordWindow: 5 * time.Minute,
+		Media: x.e.media, DevBrowserPublish: true, ReadyTimeout: 15 * time.Second,
+		IdleWarn: 4 * time.Minute, IdleStop: 5 * time.Minute,
+	})
+	t.Cleanup(m.Shutdown)
+	x.e.env = &env{store: s, clock: c, mgr: m}
+	x.sa, x.ca = x.e.mustJoin(t, "SALA0001", x.a)
+	x.sb, x.cb = x.e.mustJoin(t, "SALA0001", x.b)
+	x.sc, x.cc = x.e.mustJoin(t, "SALA0001", x.c)
+	return x
+}
+
+func TestIdleWarnsThenStops(t *testing.T) {
+	x := newIdleTrio(t)
+	startStream(t, x.sb, false)
+	id := streamOf(t, x.cc).ID
+	x.e.clock.Advance(4*time.Minute - time.Second)
+	never(t, func() bool { return x.cb.Count(protocol.TypeStreamIdleWarning) > 0 })
+	x.e.clock.Advance(time.Second)
+	eventually(t, func() bool { return x.cb.Count(protocol.TypeStreamIdleWarning) == 1 })
+	var w protocol.StreamIdleWarning
+	x.cb.Last(t, protocol.TypeStreamIdleWarning, &w)
+	if w.StreamID != id || w.SecondsLeft != 60 {
+		t.Fatalf("aviso = %+v", w)
+	}
+	if x.cc.Count(protocol.TypeStreamIdleWarning) != 0 {
+		t.Fatal("só quem transmite recebe o aviso")
+	}
+	x.e.clock.Advance(time.Minute)
+	eventually(t, func() bool { return x.cc.Count(protocol.TypeStreamEnded) == 1 })
+	if se := endedFor(t, x.cc); se.Reason != protocol.ReasonIdle {
+		t.Fatalf("stream_ended = %+v", se)
+	}
+}
+
+func TestViewerResetsIdle(t *testing.T) {
+	x := newIdleTrio(t)
+	startStream(t, x.sb, false)
+	id := streamOf(t, x.cc).ID
+	x.e.clock.Advance(3 * time.Minute)
+	watchReady(t, x, x.sc, x.cc, id, protocol.LayerHigh)
+	x.e.clock.Advance(3 * time.Minute) // 6 min no total
+	never(t, func() bool {
+		return x.cc.Count(protocol.TypeStreamEnded) > 0 || x.cb.Count(protocol.TypeStreamIdleWarning) > 0
+	})
+	if err := handle(x.sc, protocol.TypeUnwatch, protocol.StreamRef{StreamID: id}); err != nil {
+		t.Fatal(err)
+	}
+	x.e.clock.Advance(5*time.Minute - time.Second)
+	never(t, func() bool { return x.ca.Count(protocol.TypeStreamEnded) > 0 })
+	x.e.clock.Advance(time.Second)
+	eventually(t, func() bool { return x.ca.Count(protocol.TypeStreamEnded) == 1 })
+}

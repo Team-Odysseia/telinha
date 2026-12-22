@@ -55,6 +55,8 @@ const (
 	TypeWatchOffer    = "watch_offer"
 	TypeWatchReady    = "watch_ready"
 	TypeWatchEnded    = "watch_ended"
+
+	TypeStreamIdleWarning = "stream_idle_warning"
 )
 
 // Camadas de vídeo (simulcast).
@@ -102,6 +104,7 @@ const (
 	ReasonPermissionRevoked = "permission_revoked"
 	ReasonFailed            = "failed"
 	ReasonBudgetLocked      = "budget_locked"
+	ReasonIdle              = "idle"
 )
 
 // JoinRequest é a primeira mensagem do cliente.
@@ -220,6 +223,13 @@ type WatchOffer struct {
 type WatchAnswer struct {
 	StreamID string `json:"streamId"`
 	Answer   string `json:"answer"`
+}
+
+// StreamIdleWarning avisa quem transmite que ninguém está assistindo e que a
+// transmissão vai parar em SecondsLeft segundos.
+type StreamIdleWarning struct {
+	StreamID    string `json:"streamId"`
+	SecondsLeft int    `json:"secondsLeft"`
 }
 
 // UsageReport é o total de bytes recebidos (cumulativo) numa assinatura,
