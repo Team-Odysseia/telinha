@@ -37,6 +37,7 @@ var (
 // stream é uma transmissão na sala. Fica reservada (session vazia) enquanto a
 // Cloudflare responde, e só é anunciada depois de stream_ready.
 type stream struct {
+	pub        Conn // conexão do app que publica (nil: o próprio navegador)
 	id         string
 	owner      uuid.UUID
 	session    string
@@ -124,9 +125,9 @@ func (r *Room) activeLocked(s *Session) *member {
 func (s *Session) handleMedia(ctx context.Context, env protocol.Envelope) *protocol.Error {
 	switch env.Type {
 	case protocol.TypeICERequest:
-		return s.iceRequest(ctx)
+		return s.iceRequest(ctx, nil)
 	case protocol.TypeStreamStart:
-		return s.streamStart(ctx, env.Payload)
+		return s.streamStart(ctx, env.Payload, nil)
 	case protocol.TypeStreamReady:
 		return s.streamReady()
 	case protocol.TypeStreamStop:
@@ -145,7 +146,7 @@ func (s *Session) handleMedia(ctx context.Context, env protocol.Envelope) *proto
 	return errInvalid
 }
 
-func (s *Session) iceRequest(ctx context.Context) *protocol.Error {
+func (s *Session) iceRequest(ctx context.Context, out Conn) *protocol.Error {
 	r := s.room
 	r.mu.Lock()
 	m := r.activeLocked(s)
@@ -161,17 +162,19 @@ func (s *Session) iceRequest(ctx context.Context) *protocol.Error {
 		slog.Warn("ICE servers indisponíveis", "err", err)
 		return errMediaUnavailable.WithRef(protocol.RefICE)
 	}
-	out := make([]protocol.ICEServer, len(servers))
+	list := make([]protocol.ICEServer, len(servers))
 	for i, sv := range servers {
-		out[i] = protocol.ICEServer{URLs: sv.URLs, Username: sv.Username, Credential: sv.Credential}
+		list[i] = protocol.ICEServer{URLs: sv.URLs, Username: sv.Username, Credential: sv.Credential}
 	}
-	m.conn.Send(protocol.Make(protocol.TypeICEServers, protocol.ICEServers{ICEServers: out}))
+	replyTo(out, m).Send(protocol.Make(protocol.TypeICEServers, protocol.ICEServers{ICEServers: list}))
 	return nil
 }
 
-func (s *Session) streamStart(ctx context.Context, payload json.RawMessage) *protocol.Error {
+// streamStart publica. out != nil: pedido do app pareado (respostas vão para
+// ele e a trava de publicação pelo navegador não vale).
+func (s *Session) streamStart(ctx context.Context, payload json.RawMessage, out Conn) *protocol.Error {
 	r := s.room
-	if !r.mgr.opts.DevBrowserPublish {
+	if out == nil && !r.mgr.opts.DevBrowserPublish {
 		return protocol.NewError(protocol.ErrPublishDisabled, "Transmitir pelo navegador não está disponível.").WithRef(protocol.RefPublish)
 	}
 	media := r.mgr.opts.Media
@@ -200,7 +203,7 @@ func (s *Session) streamStart(ctx context.Context, payload json.RawMessage) *pro
 		r.mu.Unlock()
 		return protocol.NewError(protocol.ErrAlreadyStreaming, "Você já está transmitindo.").WithRef(protocol.RefPublish)
 	}
-	st := &stream{id: uuid.NewString(), owner: s.id, videoMid: req.VideoMid, audioMid: req.AudioMid,
+	st := &stream{pub: out, id: uuid.NewString(), owner: s.id, videoMid: req.VideoMid, audioMid: req.AudioMid,
 		hasAudio: req.AudioMid != "", watchers: map[uuid.UUID]*watch{}}
 	r.streams[st.id] = st
 	r.byOwner[s.id] = st
@@ -240,7 +243,7 @@ func (s *Session) streamStart(ctx context.Context, payload json.RawMessage) *pro
 		}
 	})
 	if m := r.activeLocked(s); m != nil {
-		m.conn.Send(protocol.Make(protocol.TypeStreamAnswer, protocol.StreamAnswer{Answer: answer}))
+		replyTo(out, m).Send(protocol.Make(protocol.TypeStreamAnswer, protocol.StreamAnswer{Answer: answer}))
 	}
 	return nil
 }
@@ -263,6 +266,7 @@ func (s *Session) streamReady() *protocol.Error {
 	st.startedAt = r.mgr.clock.Now()
 	r.broadcast(protocol.Make(protocol.TypeStreamStarted, st.info()), uuid.Nil)
 	r.updateIdleLocked(st)
+	r.changedLocked(st.owner)
 	return nil
 }
 
@@ -304,6 +308,10 @@ func (r *Room) endStreamLocked(st *stream, reason string) {
 	} else if m := r.members[st.owner]; m != nil {
 		m.conn.Send(ended)
 	}
+	if st.pub != nil {
+		st.pub.Send(ended)
+	}
+	r.changedLocked(st.owner)
 	var jobs []closeJob
 	if st.session != "" {
 		jobs = append(jobs, closeJob{st.session, st.publisherMids()})
@@ -572,7 +580,11 @@ func (r *Room) removeWatchesOfLocked(id uuid.UUID) {
 }
 
 func (r *Room) broadcastViewersLocked(st *stream) {
-	r.broadcast(protocol.Make(protocol.TypeStreamViewers, protocol.StreamViewers{StreamID: st.id, Viewers: st.viewers()}), uuid.Nil)
+	sv := protocol.Make(protocol.TypeStreamViewers, protocol.StreamViewers{StreamID: st.id, Viewers: st.viewers()})
+	r.broadcast(sv, uuid.Nil)
+	if st.pub != nil {
+		st.pub.Send(sv)
+	}
 	r.updateIdleLocked(st)
 }
 
@@ -599,7 +611,11 @@ func (r *Room) updateIdleLocked(st *stream) {
 		}
 		if m := r.members[st.owner]; m != nil {
 			left := int((stop - warn) / time.Second)
-			m.conn.Send(protocol.Make(protocol.TypeStreamIdleWarning, protocol.StreamIdleWarning{StreamID: st.id, SecondsLeft: left}))
+			w := protocol.Make(protocol.TypeStreamIdleWarning, protocol.StreamIdleWarning{StreamID: st.id, SecondsLeft: left})
+			m.conn.Send(w)
+			if st.pub != nil {
+				st.pub.Send(w)
+			}
 		}
 	})
 	st.idleStopTimer = r.mgr.clock.AfterFunc(stop, func() {

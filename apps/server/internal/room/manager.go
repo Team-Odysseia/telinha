@@ -41,6 +41,16 @@ type Conn interface {
 	Close(reason string)
 }
 
+// AppLink é o que as salas usam dos apps desktop pareados.
+type AppLink interface {
+	Online(id uuid.UUID) bool
+	RequestStream(id uuid.UUID, lobbyCode string) bool
+	PairingCode(id uuid.UUID) (string, time.Time, error)
+	Unpair(ctx context.Context, id uuid.UUID) error
+	// Changed avisa (sem bloquear) que a presença do dispositivo mudou.
+	Changed(id uuid.UUID)
+}
+
 // Options ajusta o comportamento das salas.
 type Options struct {
 	EmptyGrace         time.Duration
@@ -57,6 +67,7 @@ type Options struct {
 	QualityCap    func() string // "360p" força a camada baixa; nil ou "720p": sem teto
 	IdleWarn      time.Duration // aviso de transmissão sem espectadores (padrão 4 min)
 	IdleStop      time.Duration // encerra a transmissão sem espectadores (padrão 5 min)
+	Apps          AppLink       // apps desktop pareados (nil: sem app)
 }
 
 // Budget é a trava de orçamento (implementada por *usage.Budget).

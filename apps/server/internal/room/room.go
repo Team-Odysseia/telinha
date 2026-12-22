@@ -185,6 +185,10 @@ func (r *Room) enter(p JoinParams, flagged bool) (*Session, *protocol.Error) {
 		members = append(members, r.view(x, m.id))
 	}
 	m.conn.Send(protocol.Make(protocol.TypeRoomState, protocol.RoomState{Lobby: r.lobbyInfo(), You: m.id.String(), Members: members, Streams: r.streamsInfoLocked()}))
+	if apps := r.mgr.opts.Apps; apps != nil {
+		m.conn.Send(protocol.Make(protocol.TypeAppStatus, protocol.AppStatus{Online: apps.Online(m.id)}))
+	}
+	r.changedLocked(m.id)
 	if existing != nil {
 		r.broadcastMember(protocol.TypeMemberUpdated, m, m.id)
 	} else {
@@ -214,6 +218,7 @@ func (r *Room) removeLocked(m *member, reason string) {
 	}
 	delete(r.members, m.id)
 	r.removeWatchesOfLocked(m.id)
+	r.changedLocked(m.id)
 	if reason == protocol.ReasonLeft {
 		now := r.mgr.clock.Now()
 		for id, t := range r.recentLeft {

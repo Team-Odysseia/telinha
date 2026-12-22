@@ -88,6 +88,22 @@ export const TypeEndStream = "end_stream"; // só o dono; payload TargetRequest
  */
 export const TypeUsageReport = "usage_report";
 /**
+ * Pareamento com o app desktop (navegador → servidor).
+ */
+export const TypeCreatePairingCode = "create_pairing_code";
+/**
+ * Tipos de mensagem enviados pelo cliente.
+ */
+export const TypeStreamRequest = "stream_request"; // também servidor → app: {lobbyCode}
+/**
+ * Tipos de mensagem enviados pelo cliente.
+ */
+export const TypeUnpairApp = "unpair_app";
+/**
+ * App desktop → servidor (WebSocket /ws/app).
+ */
+export const TypeAppHello = "app_hello";
+/**
  * Tipos de mensagem enviados pelo servidor.
  */
 export const TypeRoomState = "room_state";
@@ -155,6 +171,18 @@ export const TypeWatchEnded = "watch_ended";
  * Tipos de mensagem enviados pelo servidor.
  */
 export const TypeStreamIdleWarning = "stream_idle_warning";
+/**
+ * Tipos de mensagem enviados pelo servidor.
+ */
+export const TypePairingCode = "pairing_code"; // → navegador
+/**
+ * Tipos de mensagem enviados pelo servidor.
+ */
+export const TypeAppStatus = "app_status"; // → navegador
+/**
+ * Tipos de mensagem enviados pelo servidor.
+ */
+export const TypeAppState = "app_state"; // → app
 /**
  * Camadas de vídeo (simulcast).
  */
@@ -231,6 +259,18 @@ export const ErrMediaUnavailable = "media_unavailable";
  * Códigos de erro.
  */
 export const ErrBudgetLocked = "budget_locked";
+/**
+ * Códigos de erro.
+ */
+export const ErrAppOffline = "app_offline";
+/**
+ * Códigos de erro.
+ */
+export const ErrNotInLobby = "not_in_lobby";
+/**
+ * Códigos de erro.
+ */
+export const ErrUnauthorized = "unauthorized";
 /**
  * Motivos de saída/remoção.
  */
@@ -463,4 +503,46 @@ export interface Error {
    * Ref correlaciona falhas de mídia: o streamId, ou "publish".
    */
   ref?: string;
+}
+/**
+ * PairingCode é o código para parear o app (uso único).
+ */
+export interface PairingCode {
+  code: string;
+  expiresAt: string /* RFC3339 */;
+}
+/**
+ * AppStatus diz ao navegador se o app pareado está conectado.
+ */
+export interface AppStatus {
+  online: boolean;
+}
+/**
+ * AppHello autentica o app desktop.
+ */
+export interface AppHello {
+  token: string;
+}
+/**
+ * AppLobby é a sala em que o navegador pareado está.
+ */
+export interface AppLobby {
+  code: string;
+  name: string;
+  nickname: string;
+  canShare: boolean;
+  streaming: boolean;
+}
+/**
+ * AppState é o estado enviado ao app: pareado e em qual sala o navegador está.
+ */
+export interface AppState {
+  paired: boolean;
+  lobby?: AppLobby;
+}
+/**
+ * StreamRequest pede ao app que transmita na sala.
+ */
+export interface StreamRequest {
+  lobbyCode: string;
 }

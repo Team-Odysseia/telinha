@@ -34,6 +34,14 @@ const (
 	TypeUnwatch     = "unwatch"
 	TypeEndStream   = "end_stream" // só o dono; payload TargetRequest
 	TypeUsageReport = "usage_report"
+
+	// Pareamento com o app desktop (navegador → servidor).
+	TypeCreatePairingCode = "create_pairing_code"
+	TypeStreamRequest     = "stream_request" // também servidor → app: {lobbyCode}
+	TypeUnpairApp         = "unpair_app"
+
+	// App desktop → servidor (WebSocket /ws/app).
+	TypeAppHello = "app_hello"
 )
 
 // Tipos de mensagem enviados pelo servidor.
@@ -57,6 +65,10 @@ const (
 	TypeWatchEnded    = "watch_ended"
 
 	TypeStreamIdleWarning = "stream_idle_warning"
+
+	TypePairingCode = "pairing_code" // → navegador
+	TypeAppStatus   = "app_status"   // → navegador
+	TypeAppState    = "app_state"    // → app
 )
 
 // Camadas de vídeo (simulcast).
@@ -89,6 +101,10 @@ const (
 	ErrStreamNotFound   = "stream_not_found"
 	ErrMediaUnavailable = "media_unavailable"
 	ErrBudgetLocked     = "budget_locked"
+
+	ErrAppOffline   = "app_offline"
+	ErrNotInLobby   = "not_in_lobby"
+	ErrUnauthorized = "unauthorized"
 )
 
 // Motivos de saída/remoção.
@@ -292,4 +308,40 @@ func Make(typ string, payload any) Envelope {
 		panic(err)
 	}
 	return Envelope{Type: typ, Payload: b}
+}
+
+// PairingCode é o código para parear o app (uso único).
+type PairingCode struct {
+	Code      string    `json:"code"`
+	ExpiresAt time.Time `json:"expiresAt"`
+}
+
+// AppStatus diz ao navegador se o app pareado está conectado.
+type AppStatus struct {
+	Online bool `json:"online"`
+}
+
+// AppHello autentica o app desktop.
+type AppHello struct {
+	Token string `json:"token"`
+}
+
+// AppLobby é a sala em que o navegador pareado está.
+type AppLobby struct {
+	Code      string `json:"code"`
+	Name      string `json:"name"`
+	Nickname  string `json:"nickname"`
+	CanShare  bool   `json:"canShare"`
+	Streaming bool   `json:"streaming"`
+}
+
+// AppState é o estado enviado ao app: pareado e em qual sala o navegador está.
+type AppState struct {
+	Paired bool      `json:"paired"`
+	Lobby  *AppLobby `json:"lobby"`
+}
+
+// StreamRequest pede ao app que transmita na sala.
+type StreamRequest struct {
+	LobbyCode string `json:"lobbyCode"`
 }

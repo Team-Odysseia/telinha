@@ -35,6 +35,9 @@ func (s *Session) Handle(ctx context.Context, env protocol.Envelope) *protocol.E
 	if mediaTypes[env.Type] {
 		return s.handleMedia(ctx, env)
 	}
+	if browserAppTypes[env.Type] {
+		return s.handleAppRequest(ctx, env)
+	}
 	if !ownerOnly[env.Type] {
 		return protocol.NewError(protocol.ErrInvalidRequest, "Mensagem desconhecida.")
 	}
@@ -122,6 +125,7 @@ func (s *Session) Handle(ctx context.Context, env protocol.Envelope) *protocol.E
 		}
 		r.broadcastMember(protocol.TypeMemberUpdated, tgt, uuid.Nil)
 		r.enforceShareLocked()
+		r.changedLocked(tgt.id)
 
 	case protocol.TypeSetSharePolicy:
 		var req protocol.SetSharePolicyRequest
@@ -144,6 +148,9 @@ func (s *Session) Handle(ctx context.Context, env protocol.Envelope) *protocol.E
 			}
 		}
 		r.enforceShareLocked()
+		for id := range r.members {
+			r.changedLocked(id)
+		}
 
 	case protocol.TypeSetPassword:
 		if err := r.mgr.store.SetPasswordHash(ctx, r.lobby.ID, newHash); err != nil {
