@@ -48,6 +48,42 @@ export const TypeRevokeShare = "revoke_share";
  */
 export const TypeSetPassword = "set_password";
 /**
+ * Tipos de mensagem enviados pelo cliente.
+ */
+export const TypeICERequest = "ice_request";
+/**
+ * Tipos de mensagem enviados pelo cliente.
+ */
+export const TypeStreamStart = "stream_start";
+/**
+ * Tipos de mensagem enviados pelo cliente.
+ */
+export const TypeStreamReady = "stream_ready";
+/**
+ * Tipos de mensagem enviados pelo cliente.
+ */
+export const TypeStreamStop = "stream_stop";
+/**
+ * Tipos de mensagem enviados pelo cliente.
+ */
+export const TypeWatch = "watch";
+/**
+ * Tipos de mensagem enviados pelo cliente.
+ */
+export const TypeWatchAnswer = "watch_answer";
+/**
+ * Tipos de mensagem enviados pelo cliente.
+ */
+export const TypeSetLayer = "set_layer";
+/**
+ * Tipos de mensagem enviados pelo cliente.
+ */
+export const TypeUnwatch = "unwatch";
+/**
+ * Tipos de mensagem enviados pelo cliente.
+ */
+export const TypeEndStream = "end_stream"; // só o dono; payload TargetRequest
+/**
  * Tipos de mensagem enviados pelo servidor.
  */
 export const TypeRoomState = "room_state";
@@ -79,6 +115,50 @@ export const TypeRemoved = "removed";
  * Tipos de mensagem enviados pelo servidor.
  */
 export const TypeError = "error";
+/**
+ * Tipos de mensagem enviados pelo servidor.
+ */
+export const TypeICEServers = "ice_servers";
+/**
+ * Tipos de mensagem enviados pelo servidor.
+ */
+export const TypeStreamAnswer = "stream_answer";
+/**
+ * Tipos de mensagem enviados pelo servidor.
+ */
+export const TypeStreamStarted = "stream_started";
+/**
+ * Tipos de mensagem enviados pelo servidor.
+ */
+export const TypeStreamEnded = "stream_ended";
+/**
+ * Tipos de mensagem enviados pelo servidor.
+ */
+export const TypeStreamViewers = "stream_viewers";
+/**
+ * Tipos de mensagem enviados pelo servidor.
+ */
+export const TypeWatchOffer = "watch_offer";
+/**
+ * Tipos de mensagem enviados pelo servidor.
+ */
+export const TypeWatchReady = "watch_ready";
+/**
+ * Tipos de mensagem enviados pelo servidor.
+ */
+export const TypeWatchEnded = "watch_ended";
+/**
+ * Camadas de vídeo (simulcast).
+ */
+export const LayerHigh = "high"; // 720p
+/**
+ * Camadas de vídeo (simulcast).
+ */
+export const LayerLow = "low"; // 360p
+/**
+ * RefPublish é o Ref de erros da publicação.
+ */
+export const RefPublish = "publish";
 /**
  * Códigos de erro.
  */
@@ -116,6 +196,26 @@ export const ErrInvalidRequest = "invalid_request";
  */
 export const ErrInternal = "internal";
 /**
+ * Códigos de erro.
+ */
+export const ErrPublishDisabled = "publish_disabled";
+/**
+ * Códigos de erro.
+ */
+export const ErrAlreadyStreaming = "already_streaming";
+/**
+ * Códigos de erro.
+ */
+export const ErrShareForbidden = "share_forbidden";
+/**
+ * Códigos de erro.
+ */
+export const ErrStreamNotFound = "stream_not_found";
+/**
+ * Códigos de erro.
+ */
+export const ErrMediaUnavailable = "media_unavailable";
+/**
  * Motivos de saída/remoção.
  */
 export const ReasonLeft = "left";
@@ -131,6 +231,22 @@ export const ReasonBanned = "banned";
  * Motivos de saída/remoção.
  */
 export const ReasonReplaced = "replaced";
+/**
+ * Motivos de fim de transmissão (além dos acima).
+ */
+export const ReasonStopped = "stopped";
+/**
+ * Motivos de saída/remoção.
+ */
+export const ReasonEndedByOwner = "ended_by_owner";
+/**
+ * Motivos de saída/remoção.
+ */
+export const ReasonPermissionRevoked = "permission_revoked";
+/**
+ * Motivos de saída/remoção.
+ */
+export const ReasonFailed = "failed";
 /**
  * JoinRequest é a primeira mensagem do cliente.
  */
@@ -186,6 +302,93 @@ export interface RoomState {
   lobby: LobbyInfo;
   you: string;
   members: Member[];
+  streams: StreamInfo[];
+}
+/**
+ * StreamInfo descreve uma transmissão ativa (já pronta para assistir).
+ */
+export interface StreamInfo {
+  id: string;
+  memberId: string;
+  hasAudio: boolean;
+  viewers: number /* int */;
+  startedAt: string /* RFC3339 */;
+}
+/**
+ * ICEServer segue o formato de RTCIceServer.
+ */
+export interface ICEServer {
+  urls: string[];
+  username?: string;
+  credential?: string;
+}
+/**
+ * ICEServers responde a ice_request.
+ */
+export interface ICEServers {
+  iceServers: ICEServer[];
+}
+/**
+ * StreamStart começa uma transmissão: oferta SDP com simulcast e os mids.
+ */
+export interface StreamStart {
+  offer: string;
+  videoMid: string;
+  audioMid?: string;
+}
+/**
+ * StreamAnswer devolve a resposta SDP da Cloudflare ao publicador.
+ */
+export interface StreamAnswer {
+  answer: string;
+}
+/**
+ * StreamEnded avisa que uma transmissão acabou.
+ */
+export interface StreamEnded {
+  streamId: string;
+  reason: string;
+}
+/**
+ * StreamViewers atualiza quantos assistem.
+ */
+export interface StreamViewers {
+  streamId: string;
+  viewers: number /* int */;
+}
+/**
+ * WatchRequest pede para assistir (ou trocar a camada de) uma transmissão.
+ */
+export interface WatchRequest {
+  streamId: string;
+  layer: string;
+}
+/**
+ * StreamRef aponta para uma transmissão (unwatch, watch_ready).
+ */
+export interface StreamRef {
+  streamId: string;
+}
+/**
+ * WatchOffer traz a oferta SDP da Cloudflare para quem vai assistir.
+ */
+export interface WatchOffer {
+  streamId: string;
+  offer: string;
+}
+/**
+ * WatchAnswer é a resposta SDP de quem assiste.
+ */
+export interface WatchAnswer {
+  streamId: string;
+  answer: string;
+}
+/**
+ * WatchEnded avisa quem assistia que a assinatura acabou.
+ */
+export interface WatchEnded {
+  streamId: string;
+  reason: string;
 }
 /**
  * MemberLeft avisa que alguém saiu.
@@ -212,4 +415,8 @@ export interface Removed {
 export interface Error {
   code: string;
   message: string;
+  /**
+   * Ref correlaciona falhas de mídia: o streamId, ou "publish".
+   */
+  ref?: string;
 }

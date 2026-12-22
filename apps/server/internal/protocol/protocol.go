@@ -23,6 +23,16 @@ const (
 	TypeGrantShare     = "grant_share"
 	TypeRevokeShare    = "revoke_share"
 	TypeSetPassword    = "set_password"
+
+	TypeICERequest  = "ice_request"
+	TypeStreamStart = "stream_start"
+	TypeStreamReady = "stream_ready"
+	TypeStreamStop  = "stream_stop"
+	TypeWatch       = "watch"
+	TypeWatchAnswer = "watch_answer"
+	TypeSetLayer    = "set_layer"
+	TypeUnwatch     = "unwatch"
+	TypeEndStream   = "end_stream" // só o dono; payload TargetRequest
 )
 
 // Tipos de mensagem enviados pelo servidor.
@@ -35,7 +45,25 @@ const (
 	TypeLobbyUpdated  = "lobby_updated"
 	TypeRemoved       = "removed"
 	TypeError         = "error"
+
+	TypeICEServers    = "ice_servers"
+	TypeStreamAnswer  = "stream_answer"
+	TypeStreamStarted = "stream_started"
+	TypeStreamEnded   = "stream_ended"
+	TypeStreamViewers = "stream_viewers"
+	TypeWatchOffer    = "watch_offer"
+	TypeWatchReady    = "watch_ready"
+	TypeWatchEnded    = "watch_ended"
 )
+
+// Camadas de vídeo (simulcast).
+const (
+	LayerHigh = "high" // 720p
+	LayerLow  = "low"  // 360p
+)
+
+// RefPublish é o Ref de erros da publicação.
+const RefPublish = "publish"
 
 // Códigos de erro.
 const (
@@ -48,6 +76,12 @@ const (
 	ErrRateLimited      = "rate_limited"
 	ErrInvalidRequest   = "invalid_request"
 	ErrInternal         = "internal"
+
+	ErrPublishDisabled  = "publish_disabled"
+	ErrAlreadyStreaming = "already_streaming"
+	ErrShareForbidden   = "share_forbidden"
+	ErrStreamNotFound   = "stream_not_found"
+	ErrMediaUnavailable = "media_unavailable"
 )
 
 // Motivos de saída/remoção.
@@ -56,6 +90,12 @@ const (
 	ReasonKicked   = "kicked"
 	ReasonBanned   = "banned"
 	ReasonReplaced = "replaced"
+
+	// Motivos de fim de transmissão (além dos acima).
+	ReasonStopped           = "stopped"
+	ReasonEndedByOwner      = "ended_by_owner"
+	ReasonPermissionRevoked = "permission_revoked"
+	ReasonFailed            = "failed"
 )
 
 // JoinRequest é a primeira mensagem do cliente.
@@ -102,9 +142,84 @@ type Member struct {
 
 // RoomState é enviado a quem acabou de entrar.
 type RoomState struct {
-	Lobby   LobbyInfo `json:"lobby"`
-	You     string    `json:"you"`
-	Members []Member  `json:"members"`
+	Lobby   LobbyInfo    `json:"lobby"`
+	You     string       `json:"you"`
+	Members []Member     `json:"members"`
+	Streams []StreamInfo `json:"streams"`
+}
+
+// StreamInfo descreve uma transmissão ativa (já pronta para assistir).
+type StreamInfo struct {
+	ID        string    `json:"id"`
+	MemberID  string    `json:"memberId"`
+	HasAudio  bool      `json:"hasAudio"`
+	Viewers   int       `json:"viewers"`
+	StartedAt time.Time `json:"startedAt"`
+}
+
+// ICEServer segue o formato de RTCIceServer.
+type ICEServer struct {
+	URLs       []string `json:"urls"`
+	Username   string   `json:"username,omitempty"`
+	Credential string   `json:"credential,omitempty"`
+}
+
+// ICEServers responde a ice_request.
+type ICEServers struct {
+	ICEServers []ICEServer `json:"iceServers"`
+}
+
+// StreamStart começa uma transmissão: oferta SDP com simulcast e os mids.
+type StreamStart struct {
+	Offer    string `json:"offer"`
+	VideoMid string `json:"videoMid"`
+	AudioMid string `json:"audioMid,omitempty"`
+}
+
+// StreamAnswer devolve a resposta SDP da Cloudflare ao publicador.
+type StreamAnswer struct {
+	Answer string `json:"answer"`
+}
+
+// StreamEnded avisa que uma transmissão acabou.
+type StreamEnded struct {
+	StreamID string `json:"streamId"`
+	Reason   string `json:"reason"`
+}
+
+// StreamViewers atualiza quantos assistem.
+type StreamViewers struct {
+	StreamID string `json:"streamId"`
+	Viewers  int    `json:"viewers"`
+}
+
+// WatchRequest pede para assistir (ou trocar a camada de) uma transmissão.
+type WatchRequest struct {
+	StreamID string `json:"streamId"`
+	Layer    string `json:"layer"`
+}
+
+// StreamRef aponta para uma transmissão (unwatch, watch_ready).
+type StreamRef struct {
+	StreamID string `json:"streamId"`
+}
+
+// WatchOffer traz a oferta SDP da Cloudflare para quem vai assistir.
+type WatchOffer struct {
+	StreamID string `json:"streamId"`
+	Offer    string `json:"offer"`
+}
+
+// WatchAnswer é a resposta SDP de quem assiste.
+type WatchAnswer struct {
+	StreamID string `json:"streamId"`
+	Answer   string `json:"answer"`
+}
+
+// WatchEnded avisa quem assistia que a assinatura acabou.
+type WatchEnded struct {
+	StreamID string `json:"streamId"`
+	Reason   string `json:"reason"`
 }
 
 // MemberLeft avisa que alguém saiu.
@@ -127,12 +242,21 @@ type Removed struct {
 type Error struct {
 	Code    string `json:"code"`
 	Message string `json:"message"`
+	// Ref correlaciona falhas de mídia: o streamId, ou "publish".
+	Ref string `json:"ref,omitempty"`
 }
 
 func (e *Error) Error() string { return e.Code + ": " + e.Message }
 
 // NewError cria um erro de protocolo.
 func NewError(code, message string) *Error { return &Error{Code: code, Message: message} }
+
+// WithRef devolve uma cópia do erro com Ref.
+func (e *Error) WithRef(ref string) *Error {
+	c := *e
+	c.Ref = ref
+	return &c
+}
 
 // Make monta um envelope com o payload serializado.
 func Make(typ string, payload any) Envelope {
