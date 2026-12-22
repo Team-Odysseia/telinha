@@ -1,6 +1,6 @@
 import { computed, ref } from "vue";
 import { defineStore } from "pinia";
-import type { Envelope, LobbyInfo, Member, MemberLeft, OwnerChanged, RoomState } from "@telinha/protocol";
+import type { AppStatus, Envelope, LobbyInfo, Member, MemberLeft, OwnerChanged, PairingCode, RoomState } from "@telinha/protocol";
 import { ApiError, getLobby, type LobbyPreview } from "../lib/api";
 import { getNickname, setNickname } from "../lib/device";
 import { RoomSocket, type EndReason, type RoomSocketOptions, type SocketStatus } from "../lib/roomSocket";
@@ -36,6 +36,9 @@ export const useRoomStore = defineStore("room", () => {
   const status = ref<SocketStatus>("closed");
   const end = ref<EndInfo | null>(null);
   const joinError = ref<string | null>(null);
+  // App desktop pareado a este navegador.
+  const appOnline = ref(false);
+  const pairingCode = ref<PairingCode | null>(null);
   let socket: RoomSocket | null = null;
   // Cada open()/leave() invalida continuações assíncronas anteriores.
   let openGen = 0;
@@ -93,6 +96,13 @@ export const useRoomStore = defineStore("room", () => {
       }
       case "lobby_updated":
         lobby.value = e.payload as LobbyInfo;
+        break;
+      case "app_status":
+        appOnline.value = (e.payload as AppStatus).online;
+        if (appOnline.value) pairingCode.value = null;
+        break;
+      case "pairing_code":
+        pairingCode.value = e.payload as PairingCode;
         break;
     }
   }
@@ -216,13 +226,15 @@ export const useRoomStore = defineStore("room", () => {
     lobby.value = null;
     you.value = null;
     members.value = [];
+    appOnline.value = false;
+    pairingCode.value = null;
   }
 
   const send = (type: string, payload?: unknown) => socket?.send(type, payload);
   const target = (memberId: string) => ({ memberId });
 
   return {
-    code, phase, preview, lobby, you, members, status, end, joinError,
+    code, phase, preview, lobby, you, members, status, end, joinError, appOnline, pairingCode,
     me, owner, isOwner, inviteLink, needsPassword,
     apply, open, join, leave, rememberPassword, send,
     kick: (id: string) => send("kick", target(id)),

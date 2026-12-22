@@ -9,6 +9,7 @@ import MemberList from "../components/MemberList.vue";
 import LobbySettingsDialog from "../components/LobbySettingsDialog.vue";
 import StreamStage from "../components/StreamStage.vue";
 import DevPublishDialog from "../components/DevPublishDialog.vue";
+import AppStreamButton from "../components/AppStreamButton.vue";
 import { useMediaStore } from "../stores/media";
 
 const props = defineProps<{ code: string }>();
@@ -98,7 +99,8 @@ function submitJoin(v: { nickname: string; password?: string }) {
         <span class="text-xl font-black"><span class="text-accent">tel</span>inha</span>
         <h1 class="truncate text-lg font-semibold">{{ store.lobby.name }}</h1>
         <span v-if="store.lobby.hasPassword" title="Sala com senha">🔒</span>
-        <div class="ml-auto flex gap-2">
+        <div class="ml-auto flex items-center gap-2">
+          <AppStreamButton v-if="store.me?.canShare && media.publishing === 'idle'" />
           <template v-if="devPublish && store.me?.canShare">
             <button
               v-if="media.publishing === 'idle'"
