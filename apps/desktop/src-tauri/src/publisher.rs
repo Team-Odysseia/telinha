@@ -38,7 +38,15 @@ pub struct Publisher {
 
 impl Publisher {
     /// Captura a fonte, negocia com o backend e espera conectar.
-    pub async fn start(factory: &PeerConnectionFactory, link: &Link, source_id: &str) -> Result<Self> {
+    /// `lobby_code`: sala em que transmitir. `on_fail` é chamado se a conexão
+    /// de vídeo cair depois de conectada.
+    pub async fn start(
+        factory: &PeerConnectionFactory,
+        link: &Link,
+        source_id: &str,
+        lobby_code: &str,
+        on_fail: impl FnOnce() + Send + 'static,
+    ) -> Result<Self> {
         let ice = link.request(Envelope::new("ice_request", json!({})), "ice_servers").await?;
         let ice: protocol::IceServers = serde_json::from_value(ice).context("ice_servers inválido")?;
         let mut cfg = RtcConfiguration::default();
@@ -64,14 +72,15 @@ impl Publisher {
             let _ = state_tx.send(s);
         })));
 
-        let capture = capture::start(source_id, video)?;
+        let src = source_id.to_string();
+        let capture = tokio::task::spawn_blocking(move || capture::start(&src, video)).await??;
 
         let offer = pc.create_offer(OfferOptions::default()).await?;
         let sdp = offer.to_string();
         pc.set_local_description(offer).await?;
         let mid = tr.mid().context("sem mid de vídeo")?;
         let ans = link
-            .request(Envelope::new("stream_start", json!({"offer": sdp, "videoMid": mid})), "stream_answer")
+            .request(Envelope::new("stream_start", json!({"offer": sdp, "videoMid": mid, "lobbyCode": lobby_code})), "stream_answer")
             .await?;
         let answer = ans.get("answer").and_then(|a| a.as_str()).context("stream_answer sem SDP")?;
         pc.set_remote_description(SessionDescription::parse(answer, SdpType::Answer).map_err(|e| anyhow!("{e:?}"))?)
@@ -94,12 +103,26 @@ impl Publisher {
             Err(_) => return Err(anyhow!("a conexão de vídeo não completou (firewall?)")),
         }
         link.send(Envelope::new("stream_ready", serde_json::Value::Null));
+        tokio::spawn(async move {
+            while let Some(s) = state_rx.recv().await {
+                if s == PeerConnectionState::Failed {
+                    on_fail();
+                    return;
+                }
+                if s == PeerConnectionState::Closed {
+                    return;
+                }
+            }
+        });
         Ok(Self { pc, capture })
     }
 
-    /// Para a captura e fecha a conexão (sem avisar o backend).
+    /// Para a captura e fecha a conexão (sem avisar o backend), fora das
+    /// threads do tokio: parar a captura espera a thread dela.
     pub fn close(mut self) {
-        self.capture.stop();
-        self.pc.close();
+        tokio::task::spawn_blocking(move || {
+            self.capture.stop();
+            self.pc.close();
+        });
     }
 }

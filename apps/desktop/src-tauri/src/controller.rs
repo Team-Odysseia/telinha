@@ -1,4 +1,5 @@
 //! Estado do app e as ações da interface.
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use libwebrtc::peer_connection_factory::PeerConnectionFactory;
@@ -38,7 +39,14 @@ pub struct Controller {
     token: Mutex<Option<String>>,
     state: Mutex<UiState>,
     link: Mutex<Option<Arc<Link>>>,
-    publisher: tokio::sync::Mutex<Option<Publisher>>,
+    /// Só guarda a transmissão pronta: nunca fica travado durante a negociação.
+    publisher: Mutex<Option<Publisher>>,
+    /// Muda a cada início/fim: um início que terminar depois de um fim é descartado.
+    generation: AtomicU64,
+    /// Sala pedida pelo navegador no último stream_request.
+    target_lobby: Mutex<Option<String>>,
+    /// Código de um link telinha:// esperando confirmação (já pareado).
+    pending_pair: Mutex<Option<String>>,
     factory: PeerConnectionFactory,
 }
 
@@ -80,7 +88,10 @@ impl Controller {
             token: Mutex::new(token),
             state: Mutex::new(state),
             link: Mutex::new(None),
-            publisher: tokio::sync::Mutex::new(None),
+            publisher: Mutex::new(None),
+            generation: AtomicU64::new(0),
+            target_lobby: Mutex::new(None),
+            pending_pair: Mutex::new(None),
             factory: PeerConnectionFactory::default(),
         })
     }
@@ -160,9 +171,7 @@ impl Controller {
 
     pub async fn on_disconnected(self: &Arc<Self>, err: Option<String>) {
         self.link.lock().unwrap().take();
-        if let Some(p) = self.publisher.lock().await.take() {
-            p.close();
-        }
+        self.end_local();
         self.update(|s| {
             s.connected = false;
             s.lobby = None;
@@ -177,9 +186,7 @@ impl Controller {
 
     pub async fn on_lobby(self: &Arc<Self>, lobby: Option<AppLobby>) {
         if lobby.is_none() {
-            if let Some(p) = self.publisher.lock().await.take() {
-                p.close();
-            }
+            self.end_local();
             self.update(|s| {
                 s.streaming = "idle".into();
                 s.viewers = 0;
@@ -189,7 +196,8 @@ impl Controller {
         self.update(|s| s.lobby = lobby);
     }
 
-    pub async fn on_stream_request(self: &Arc<Self>, _lobby_code: String) {
+    pub async fn on_stream_request(self: &Arc<Self>, lobby_code: String) {
+        *self.target_lobby.lock().unwrap() = Some(lobby_code);
         show_window(&self.app);
         let _ = self.app.emit("stream-request", ());
         if let Some(src) = self.autostart.clone() {
@@ -218,9 +226,7 @@ impl Controller {
     }
 
     pub async fn on_stream_ended(self: &Arc<Self>, reason: &str) {
-        if let Some(p) = self.publisher.lock().await.take() {
-            p.close();
-        }
+        self.end_local();
         let msg = ended_message(reason);
         self.update(|s| {
             s.streaming = "idle".into();
@@ -236,33 +242,46 @@ impl Controller {
         self.update(|s| s.error = Some(msg));
     }
 
-    /// Começa a transmitir a fonte na sala em que o navegador está.
+    /// Encerra a transmissão local (captura e conexão) e invalida inícios em andamento.
+    fn end_local(&self) {
+        self.generation.fetch_add(1, Ordering::SeqCst);
+        if let Some(p) = self.publisher.lock().unwrap().take() {
+            p.close();
+        }
+    }
+
+    /// Começa a transmitir a fonte na sala pedida pelo navegador.
     pub async fn start_stream(self: &Arc<Self>, source_id: String) -> Result<(), String> {
         let link = self.link.lock().unwrap().clone().ok_or("Sem conexão com o servidor.")?;
-        {
-            let st = self.snapshot();
-            let lobby = st.lobby.ok_or("Entre numa sala pelo navegador.")?;
-            if !lobby.can_share {
-                return Err("Você não tem permissão para transmitir nesta sala.".into());
-            }
-            if st.streaming != "idle" {
-                return Err("Você já está transmitindo.".into());
-            }
+        let st = self.snapshot();
+        let lobby = st.lobby.ok_or("Entre numa sala pelo navegador.")?;
+        if !lobby.can_share {
+            return Err("Você não tem permissão para transmitir nesta sala.".into());
         }
-        let mut slot = self.publisher.lock().await;
+        if st.streaming != "idle" {
+            return Err("Você já está transmitindo.".into());
+        }
+        let code = self.target_lobby.lock().unwrap().take().unwrap_or(lobby.code);
+        let my = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
         self.update(|s| {
             s.streaming = "starting".into();
             s.source = Some(source_id.clone());
             s.error = None;
         });
-        match Publisher::start(&self.factory, &link, &source_id).await {
+        let me = self.clone();
+        let on_fail = move || {
+            tauri::async_runtime::spawn(async move { me.on_video_failed(my).await });
+        };
+        match Publisher::start(&self.factory, &link, &source_id, &code, on_fail).await {
             Ok(p) => {
-                if self.snapshot().streaming != "starting" {
+                let mut slot = self.publisher.lock().unwrap();
+                if self.generation.load(Ordering::SeqCst) != my {
                     p.close(); // acabou enquanto conectava
                     link.send(Envelope::new("stream_stop", Value::Null));
                     return Err("A transmissão foi encerrada.".into());
                 }
                 *slot = Some(p);
+                drop(slot);
                 self.update(|s| {
                     s.streaming = "live".into();
                     s.viewers = 0;
@@ -271,21 +290,28 @@ impl Controller {
                 Ok(())
             }
             Err(e) => {
-                link.send(Envelope::new("stream_stop", Value::Null));
                 let msg = format!("Não foi possível transmitir: {e}");
-                self.update(|s| {
-                    s.streaming = "idle".into();
-                    s.error = Some(msg.clone());
-                });
+                if self.generation.load(Ordering::SeqCst) == my {
+                    link.send(Envelope::new("stream_stop", Value::Null));
+                    self.update(|s| {
+                        s.streaming = "idle".into();
+                        s.error = Some(msg.clone());
+                    });
+                }
                 Err(msg)
             }
         }
     }
 
-    pub async fn stop_stream(self: &Arc<Self>) {
-        if let Some(p) = self.publisher.lock().await.take() {
-            p.close();
+    async fn on_video_failed(self: &Arc<Self>, my: u64) {
+        if self.generation.load(Ordering::SeqCst) == my {
+            self.stop_stream().await;
+            self.update(|s| s.error = Some("A conexão de vídeo caiu. Transmita de novo.".into()));
         }
+    }
+
+    pub async fn stop_stream(self: &Arc<Self>) {
+        self.end_local();
         if let Some(l) = self.link.lock().unwrap().clone() {
             l.send(Envelope::new("stream_stop", Value::Null));
         }
@@ -294,5 +320,16 @@ impl Controller {
             s.viewers = 0;
             s.idle_warning = None;
         });
+    }
+
+    /// Link telinha:// com o app já pareado: pede confirmação na interface.
+    pub fn ask_pair(&self, code: String) {
+        *self.pending_pair.lock().unwrap() = Some(code.clone());
+        show_window(&self.app);
+        let _ = self.app.emit("pair-confirm", code);
+    }
+
+    pub fn take_pending_pair(&self) -> Option<String> {
+        self.pending_pair.lock().unwrap().take()
     }
 }

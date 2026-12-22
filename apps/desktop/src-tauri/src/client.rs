@@ -19,15 +19,18 @@ pub struct Link {
 }
 
 impl Link {
-    pub fn send(&self, env: Envelope) {
-        let _ = self.tx.send(env);
+    pub fn send(&self, env: Envelope) -> bool {
+        self.tx.send(env).is_ok()
     }
 
     /// Envia e espera a resposta do tipo `expect` (ou o erro correspondente).
     pub async fn request(&self, env: Envelope, expect: &'static str) -> Result<Value> {
         let (tx, rx) = oneshot::channel();
         self.waiters.lock().unwrap().insert(expect, tx);
-        self.send(env);
+        if !self.send(env) {
+            self.waiters.lock().unwrap().remove(expect);
+            return Err(anyhow!("a conexão com o servidor caiu"));
+        }
         match tokio::time::timeout(Duration::from_secs(25), rx).await {
             Ok(Ok(Ok(v))) => Ok(v),
             Ok(Ok(Err(msg))) => Err(anyhow!(msg)),
@@ -56,6 +59,8 @@ pub fn ws_url(api: &str) -> String {
     };
     format!("{base}/ws/app")
 }
+
+const READ_DEADLINE: Duration = Duration::from_secs(60);
 
 enum Ended {
     Unauthorized,
@@ -109,8 +114,14 @@ async fn session(ctrl: &Arc<Controller>, token: &str) -> Result<Ended> {
     let mut result = Ok(Ended::Dropped);
     loop {
         // Credencial trocada (pareou de novo ou despareou): reconecta com a nova.
+        // O servidor pinga a cada 25 s: 60 s sem nada é queda silenciosa
+        // (Wi-Fi caiu, o Mac dormiu) e a conexão é refeita.
         let msg = tokio::select! {
             m = stream.next() => m,
+            _ = tokio::time::sleep(READ_DEADLINE) => {
+                log::warn!("sem notícias do servidor há {READ_DEADLINE:?}: reconectando");
+                break;
+            }
             _ = ctrl.token_changed.notified() => {
                 if ctrl.token().as_deref() == Some(token) { continue; }
                 break;
@@ -190,7 +201,9 @@ async fn handle(ctrl: &Arc<Controller>, link: &Link, env: Envelope) -> bool {
             if e.code == "unauthorized" {
                 return true;
             }
-            if !waiting {
+            // stream_not_found sem ninguém esperando é a resposta a um
+            // stream_stop de limpeza: não esconde o erro de verdade.
+            if !waiting && e.code != "stream_not_found" {
                 ctrl.on_error(e.message).await;
             }
         }

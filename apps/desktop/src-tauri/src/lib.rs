@@ -52,9 +52,22 @@ async fn stop_stream(ctrl: Ctrl<'_>) -> Result<(), String> {
     Ok(())
 }
 
+#[tauri::command]
+async fn confirm_pair(accept: bool, ctrl: Ctrl<'_>) -> Result<(), String> {
+    match ctrl.take_pending_pair() {
+        Some(code) if accept => ctrl.inner().pair(&code).await,
+        _ => Ok(()),
+    }
+}
+
 fn pair_from_links(ctrl: &Arc<Controller>, links: impl IntoIterator<Item = String>) {
     for l in links {
         if let Some(code) = protocol::code_from_link(&l) {
+            // Já pareado: um link de qualquer site não troca o pareamento sem perguntar.
+            if ctrl.snapshot().paired {
+                ctrl.ask_pair(code);
+                continue;
+            }
             let c = ctrl.clone();
             show_window(&c.app);
             tauri::async_runtime::spawn(async move {
@@ -127,7 +140,14 @@ pub fn run() {
                 pair_from_links(&ctrl, urls.into_iter().map(|u| u.to_string()));
             }
             if let Some(code) = pair_code.clone() {
-                pair_from_links(&ctrl, [format!("telinha://pair?code={code}")]);
+                // --pair (testes e linha de comando) troca direto.
+                let c = ctrl.clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Err(e) = c.pair(&code).await {
+                        log::warn!("pareamento falhou: {e}");
+                        c.on_error(e).await;
+                    }
+                });
             }
             tray(app.handle())?;
             log::info!("backend: {API_URL}");
@@ -140,7 +160,7 @@ pub fn run() {
                 api.prevent_close();
             }
         })
-        .invoke_handler(tauri::generate_handler![get_state, pair, unpair, list_sources, start_stream, stop_stream])
+        .invoke_handler(tauri::generate_handler![get_state, pair, confirm_pair, unpair, list_sources, start_stream, stop_stream])
         .build(tauri::generate_context!())
         .expect("erro ao iniciar o Telinha");
     app.run(|app, ev| {
