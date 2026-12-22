@@ -26,11 +26,15 @@ var ownerOnly = map[string]bool{
 	protocol.TypeGrantShare:     true,
 	protocol.TypeRevokeShare:    true,
 	protocol.TypeSetPassword:    true,
+	protocol.TypeEndStream:      true,
 }
 
 // Handle trata uma mensagem do cliente já dentro da sala.
 func (s *Session) Handle(ctx context.Context, env protocol.Envelope) *protocol.Error {
 	r := s.room
+	if mediaTypes[env.Type] {
+		return s.handleMedia(ctx, env)
+	}
 	if !ownerOnly[env.Type] {
 		return protocol.NewError(protocol.ErrInvalidRequest, "Mensagem desconhecida.")
 	}
@@ -86,7 +90,19 @@ func (s *Session) Handle(ctx context.Context, env protocol.Envelope) *protocol.E
 			r.ejectLocked(tgt, protocol.ReasonBanned)
 		case protocol.TypeTransferOwner:
 			r.setOwnerLocked(tgt.id)
+			r.enforceShareLocked()
 		}
+
+	case protocol.TypeEndStream:
+		tgt, perr := r.targetLocked(env.Payload)
+		if perr != nil {
+			return perr
+		}
+		st := r.byOwner[tgt.id]
+		if st == nil {
+			return errStreamNotFound
+		}
+		r.endStreamLocked(st, protocol.ReasonEndedByOwner)
 
 	case protocol.TypeGrantShare, protocol.TypeRevokeShare:
 		tgt, perr := r.targetLocked(env.Payload)
@@ -105,6 +121,7 @@ func (s *Session) Handle(ctx context.Context, env protocol.Envelope) *protocol.E
 			delete(r.granted, tgt.id)
 		}
 		r.broadcastMember(protocol.TypeMemberUpdated, tgt, uuid.Nil)
+		r.enforceShareLocked()
 
 	case protocol.TypeSetSharePolicy:
 		var req protocol.SetSharePolicyRequest
@@ -126,6 +143,7 @@ func (s *Session) Handle(ctx context.Context, env protocol.Envelope) *protocol.E
 				r.broadcastMember(protocol.TypeMemberUpdated, m, uuid.Nil)
 			}
 		}
+		r.enforceShareLocked()
 
 	case protocol.TypeSetPassword:
 		if err := r.mgr.store.SetPasswordHash(ctx, r.lobby.ID, newHash); err != nil {

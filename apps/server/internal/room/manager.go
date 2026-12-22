@@ -47,6 +47,10 @@ type Options struct {
 	PasswordAttempts   int // por (IP, dispositivo)
 	IPPasswordAttempts int // por IP, para quem troca de token a cada tentativa
 	PasswordWindow     time.Duration
+
+	Media             Media         // nil: transmissões indisponíveis
+	DevBrowserPublish bool          // aceita stream_start pelo WebSocket da sala
+	ReadyTimeout      time.Duration // prazo para stream_ready (padrão 15 s)
 }
 
 // JoinParams são os dados de entrada numa sala.
@@ -90,6 +94,13 @@ var (
 	errBanned   = protocol.NewError(protocol.ErrBanned, "Você foi banido.")
 	errInternal = protocol.NewError(protocol.ErrInternal, "Erro interno, tente de novo.")
 )
+
+func (m *Manager) readyTimeout() time.Duration {
+	if m.opts.ReadyTimeout > 0 {
+		return m.opts.ReadyTimeout
+	}
+	return 15 * time.Second
+}
 
 func internalErr(err error) *protocol.Error {
 	slog.Error("erro interno nas salas", "err", err)

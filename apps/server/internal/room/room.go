@@ -34,13 +34,16 @@ type Room struct {
 	members    map[uuid.UUID]*member
 	granted    map[uuid.UUID]bool
 	recentLeft map[uuid.UUID]time.Time // quem saiu sozinho, para a tolerância de reconexão
+	streams    map[string]*stream
+	byOwner    map[uuid.UUID]*stream
 	graceTimer clockwork.Timer
 	graceGen   int
 	dead       bool
 }
 
 func newRoom(m *Manager, l lobby.Lobby, perms []uuid.UUID) *Room {
-	r := &Room{mgr: m, lobby: l, members: map[uuid.UUID]*member{}, granted: map[uuid.UUID]bool{}, recentLeft: map[uuid.UUID]time.Time{}}
+	r := &Room{mgr: m, lobby: l, members: map[uuid.UUID]*member{}, granted: map[uuid.UUID]bool{}, recentLeft: map[uuid.UUID]time.Time{},
+		streams: map[string]*stream{}, byOwner: map[uuid.UUID]*stream{}}
 	for _, id := range perms {
 		r.granted[id] = true
 	}
@@ -158,6 +161,9 @@ func (r *Room) enter(p JoinParams, flagged bool) (*Session, *protocol.Error) {
 	m := &member{id: p.DeviceID, nickname: nick, joinedAt: r.mgr.clock.Now(), ip: p.IP, suspect: flagged, conn: p.Conn, session: s}
 	if existing != nil {
 		m.joinedAt = existing.joinedAt
+		if st := r.byOwner[existing.id]; st != nil {
+			r.endStreamLocked(st, protocol.ReasonReplaced)
+		}
 		existing.session.left = true
 		existing.conn.Send(protocol.Make(protocol.TypeRemoved, protocol.Removed{Reason: protocol.ReasonReplaced}))
 		existing.conn.Close(protocol.ReasonReplaced)
@@ -169,7 +175,7 @@ func (r *Room) enter(p JoinParams, flagged bool) (*Session, *protocol.Error) {
 	for _, x := range r.sortedMembers() {
 		members = append(members, r.view(x, m.id))
 	}
-	m.conn.Send(protocol.Make(protocol.TypeRoomState, protocol.RoomState{Lobby: r.lobbyInfo(), You: m.id.String(), Members: members}))
+	m.conn.Send(protocol.Make(protocol.TypeRoomState, protocol.RoomState{Lobby: r.lobbyInfo(), You: m.id.String(), Members: members, Streams: r.streamsInfoLocked()}))
 	if existing != nil {
 		r.broadcastMember(protocol.TypeMemberUpdated, m, m.id)
 	} else {
@@ -194,6 +200,9 @@ func (r *Room) leave(s *Session) {
 
 // removeLocked tira m da sala, avisa os outros e cuida de dono e tolerância.
 func (r *Room) removeLocked(m *member, reason string) {
+	if st := r.byOwner[m.id]; st != nil {
+		r.endStreamLocked(st, reason)
+	}
 	delete(r.members, m.id)
 	if reason == protocol.ReasonLeft {
 		now := r.mgr.clock.Now()
