@@ -107,7 +107,16 @@ async fn session(ctrl: &Arc<Controller>, token: &str) -> Result<Ended> {
     ctrl.on_connected(link.clone()).await;
 
     let mut result = Ok(Ended::Dropped);
-    while let Some(msg) = stream.next().await {
+    loop {
+        // Credencial trocada (pareou de novo ou despareou): reconecta com a nova.
+        let msg = tokio::select! {
+            m = stream.next() => m,
+            _ = ctrl.token_changed.notified() => {
+                if ctrl.token().as_deref() == Some(token) { continue; }
+                break;
+            }
+        };
+        let Some(msg) = msg else { break };
         let msg = match msg {
             Ok(m) => m,
             Err(e) => {

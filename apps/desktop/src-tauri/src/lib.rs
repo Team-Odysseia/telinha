@@ -59,6 +59,7 @@ fn pair_from_links(ctrl: &Arc<Controller>, links: impl IntoIterator<Item = Strin
             show_window(&c.app);
             tauri::async_runtime::spawn(async move {
                 if let Err(e) = c.pair(&code).await {
+                    log::warn!("pareamento falhou: {e}");
                     c.on_error(e).await;
                 }
             });
