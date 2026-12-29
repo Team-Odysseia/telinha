@@ -280,4 +280,32 @@ mod tests {
         assert_eq!(fit_720(1001, 701), (1000, 700));
         assert_eq!(fit_720(3440, 1440), (1280, 536));
     }
+
+    /// Trocar a fonte no meio da transmissão: a captura nova alimenta a mesma
+    /// fonte de vídeo e o mesmo `Shared`, e a antiga para sem derrubar nada.
+    #[test]
+    fn troca_de_captura_mantem_os_quadros() {
+        // SAFETY: só este teste lê a variável; os outros não dependem dela.
+        unsafe { std::env::set_var("TELINHA_TEST_SOURCES", "1") };
+        // A fonte de vídeo do libwebrtc agenda uma tarefa no tokio ao ser criada.
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let _rt = rt.enter();
+        let video = NativeVideoSource::new(libwebrtc::video_source::VideoResolution { width: MAX_W as u32, height: MAX_H as u32 }, true);
+        let shared = Arc::new(Shared::default());
+        shared.live.store(true, Ordering::SeqCst);
+        let mut first = start("synthetic", video.clone(), shared.clone()).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        let before = shared.preview_seq.load(Ordering::SeqCst);
+        assert!(before > 0, "a primeira captura não guardou quadros");
+
+        let mut second = start("synthetic", video.clone(), shared.clone()).unwrap();
+        first.stop();
+        let after_swap = shared.preview_seq.load(Ordering::SeqCst);
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(shared.preview_seq.load(Ordering::SeqCst) > after_swap, "a captura nova não seguiu guardando quadros");
+        second.stop();
+        let stopped = shared.preview_seq.load(Ordering::SeqCst);
+        std::thread::sleep(Duration::from_millis(150));
+        assert_eq!(shared.preview_seq.load(Ordering::SeqCst), stopped, "parou mas seguiu capturando");
+    }
 }

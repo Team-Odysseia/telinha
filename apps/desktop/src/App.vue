@@ -19,6 +19,10 @@ const pairConfirm = ref<string | null>(null);
 const update = ref<string | null>(null);
 const audioMode = ref<AudioMode>("auto");
 const chosenApps = ref<string[]>([]);
+// Trocando a tela/áudio no meio da transmissão.
+const changing = ref(false);
+const switching = ref(false);
+const switchError = ref<string | null>(null);
 const unlisten: UnlistenFn[] = [];
 
 const canStart = computed(
@@ -65,12 +69,42 @@ async function start() {
   if (!selected.value) return;
   highlight.value = false;
   try {
-    const audio = audioMode.value === "apps" ? { mode: "apps", apps: chosenApps.value } : { mode: audioMode.value };
-    await invoke("start_stream", { sourceId: selected.value, audio });
+    await invoke("start_stream", { sourceId: selected.value, audio: audioArg() });
   } catch {
     /* o erro aparece no estado */
   }
 }
+
+const audioArg = () => (audioMode.value === "apps" ? { mode: "apps", apps: chosenApps.value } : { mode: audioMode.value });
+
+function openChange() {
+  switchError.value = null;
+  if (state.value?.source) selected.value = state.value.source;
+  changing.value = true;
+  loadSources();
+}
+
+async function applyChange() {
+  if (!selected.value) return;
+  switching.value = true;
+  switchError.value = null;
+  try {
+    await invoke("switch_source", { sourceId: selected.value, audio: audioArg() });
+    changing.value = false;
+  } catch (e) {
+    switchError.value = String(e);
+  } finally {
+    switching.value = false;
+  }
+}
+
+// Fim da transmissão fecha a troca.
+watch(
+  () => state.value?.streaming,
+  (s) => {
+    if (s !== "live") changing.value = false;
+  },
+);
 
 // O window.confirm não é confiável no WKWebView: confirmações ficam na própria tela.
 async function answerPair(accept: boolean) {
@@ -144,9 +178,15 @@ onBeforeUnmount(() => unlisten.forEach((u) => u()));
     <PairView v-if="!state.paired" :error="state.error" />
 
     <template v-else>
-      <LiveCard v-if="state.streaming !== 'idle'" :state="state" :source-title="liveTitle" />
+      <LiveCard
+        v-if="state.streaming !== 'idle'"
+        v-show="!changing"
+        :state="state"
+        :source-title="liveTitle"
+        @change="openChange"
+      />
 
-      <template v-else>
+      <template v-if="state.streaming === 'idle' || changing">
         <div class="grid min-h-0 flex-1 grid-cols-2 gap-3">
           <SourcePicker v-model="selected" :sources="sources" :loading="loadingSources" :highlight="highlight" @refresh="loadSources" />
           <AudioPicker v-model:mode="audioMode" v-model:apps="chosenApps" :source-kind="selectedKind" />
@@ -156,14 +196,30 @@ onBeforeUnmount(() => unlisten.forEach((u) => u()));
         <section class="flex shrink-0 items-center gap-3 rounded-xl border border-line bg-panel py-3 pr-3 pl-4" data-testid="action-bar">
           <div class="min-w-0 flex-1 text-sm">
             <p class="truncate" :title="selectedSource?.title">
-              <span class="text-muted">Tela</span> {{ selectedSource?.title ?? "—" }}
+              <span v-if="changing" class="mr-1 rounded bg-danger/20 px-1.5 py-0.5 text-xs text-danger">🔴 Ao vivo</span>
+              <span class="text-muted">{{ changing ? "Trocar para" : "Tela" }}</span> {{ selectedSource?.title ?? "—" }}
             </p>
             <p class="truncate">
               <span class="text-muted">Áudio</span> {{ audioSummary }}
               <span class="text-xs text-muted">· Vídeo em até 720p30</span>
             </p>
           </div>
+          <template v-if="changing">
+            <p v-if="switchError" class="max-w-64 shrink text-xs text-danger" :title="switchError">{{ switchError }}</p>
+            <button class="shrink-0 rounded-lg border border-line px-5 py-3 hover:bg-panel-2" :disabled="switching" @click="changing = false">
+              Cancelar
+            </button>
+            <button
+              class="shrink-0 rounded-lg bg-accent px-8 py-3 text-lg font-semibold text-bg disabled:opacity-50"
+              :disabled="!selected || switching"
+              data-testid="apply-change"
+              @click="applyChange"
+            >
+              {{ switching ? "Trocando…" : "Aplicar" }}
+            </button>
+          </template>
           <button
+            v-else
             class="shrink-0 rounded-lg bg-accent px-8 py-3 text-lg font-semibold text-bg disabled:opacity-50"
             :disabled="!canStart"
             @click="start"

@@ -6,6 +6,7 @@ import Sparkline from "./Sparkline.vue";
 import type { SparkSeries, StreamStats, UiState } from "../types";
 
 const props = defineProps<{ state: UiState; sourceTitle: string | null }>();
+defineEmits<{ change: [] }>();
 
 const WINDOW = 60;
 // Prévia ao vivo: JPEG cru por quadro, pelo canal binário, desenhado num canvas.
@@ -126,6 +127,15 @@ const stop = () => invoke("stop_stream");
         <p class="text-sm">👁 {{ state.viewers }} assistindo</p>
       </template>
       <p v-if="sourceTitle" class="ml-auto min-w-0 truncate text-sm text-muted" :title="sourceTitle">{{ sourceTitle }}</p>
+      <button
+        v-if="state.streaming === 'live'"
+        class="shrink-0 rounded-lg border border-line px-3 py-1.5 text-sm hover:bg-panel-2"
+        :class="sourceTitle ? '' : 'ml-auto'"
+        data-testid="change-source"
+        @click="$emit('change')"
+      >
+        Trocar tela ou áudio
+      </button>
     </div>
 
     <p v-if="state.idleWarning" class="shrink-0 text-sm text-accent-2">

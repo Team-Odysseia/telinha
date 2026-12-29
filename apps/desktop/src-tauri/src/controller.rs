@@ -12,7 +12,8 @@ use tokio::sync::Notify;
 use crate::audio::{self, AudioChoice};
 use crate::client::Link;
 use crate::protocol::{AppLobby, Envelope, LowLayer, PROTOCOL_VERSION, normalize_code};
-use crate::publisher::Publisher;
+use crate::capture;
+use crate::publisher::{self, Publisher};
 use crate::version;
 
 const STORE: &str = "telinha.json";
@@ -415,6 +416,76 @@ impl Controller {
                 Err(msg)
             }
         }
+    }
+
+    /// Troca a tela/janela e o áudio no meio da transmissão, sem parar: a
+    /// captura nova passa a alimentar as mesmas faixas. Se a tela nova não abrir,
+    /// a transmissão continua com a antiga.
+    pub async fn switch_source(self: &Arc<Self>, source_id: String, audio_choice: AudioChoice) -> Result<(), String> {
+        if self.snapshot().streaming != "live" {
+            return Err("Não há transmissão ao vivo para trocar.".into());
+        }
+        let my = self.generation.load(Ordering::SeqCst);
+        let (video, shared, audio_source) = {
+            let slot = self.publisher.lock().unwrap();
+            let p = slot.as_ref().ok_or("Não há transmissão ao vivo para trocar.")?;
+            let (v, sh) = p.video_target();
+            (v, sh, p.audio_target())
+        };
+        let still_mine = |me: &Self| me.generation.load(Ordering::SeqCst) == my;
+
+        // Vídeo: abre a captura nova antes de largar a antiga.
+        if self.snapshot().source.as_deref() != Some(source_id.as_str()) {
+            let src = source_id.clone();
+            let new = tauri::async_runtime::spawn_blocking(move || capture::start(&src, video, shared))
+                .await
+                .map_err(|e| e.to_string())?
+                .map_err(|e| format!("Não deu para trocar a tela: {e}. A transmissão continua com a anterior."))?;
+            let old = {
+                let mut slot = self.publisher.lock().unwrap();
+                match slot.as_mut() {
+                    Some(p) if still_mine(self) => Ok(p.swap_capture(new)),
+                    _ => Err(new), // acabou enquanto trocava
+                }
+            };
+            let mut stale = old.unwrap_or_else(|new| new);
+            tauri::async_runtime::spawn_blocking(move || stale.stop());
+            self.update(|s| s.source = Some(source_id.clone()));
+        }
+
+        // Áudio: para a captura antiga e começa a do plano novo (o modo
+        // "automático" depende da tela escolhida).
+        let exclude = self.audio_exclude();
+        let src = source_id.clone();
+        let plan = tauri::async_runtime::spawn_blocking(move || audio::plan(&audio_choice, &src, &exclude, audio::window_app))
+            .await
+            .unwrap_or(audio::Plan::None);
+        let old_audio = {
+            let mut slot = self.publisher.lock().unwrap();
+            match slot.as_mut() {
+                Some(p) if still_mine(self) => p.swap_audio(None),
+                _ => return Ok(()),
+            }
+        };
+        if let Some(mut a) = old_audio {
+            let _ = tauri::async_runtime::spawn_blocking(move || a.stop()).await;
+        }
+        let (cap, warning) = publisher::start_audio(plan, audio_source).await;
+        let leftover = {
+            let mut slot = self.publisher.lock().unwrap();
+            match slot.as_mut() {
+                Some(p) if still_mine(self) => p.swap_audio(cap),
+                _ => cap,
+            }
+        };
+        if let Some(mut a) = leftover {
+            tauri::async_runtime::spawn_blocking(move || a.stop());
+        }
+        self.update(|s| {
+            s.warning = warning;
+            s.error = None;
+        });
+        Ok(())
     }
 
     async fn on_video_failed(self: &Arc<Self>, my: u64) {

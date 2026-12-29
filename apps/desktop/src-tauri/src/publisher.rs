@@ -99,6 +99,11 @@ pub struct Publisher {
     pc: PeerConnection,
     capture: Capture,
     audio: Option<AudioCapture>,
+    /// Fontes do WebRTC: trocar a tela ou o áudio no meio da transmissão só troca
+    /// a captura que as alimenta, sem renegociar.
+    video: NativeVideoSource,
+    audio_source: NativeAudioSource,
+    shared: Arc<capture::Shared>,
     video_sender: RtpSender,
     /// Camada 360p ligada agora.
     low: Arc<AtomicBool>,
@@ -155,46 +160,34 @@ impl Publisher {
         let shared = Arc::new(capture::Shared::default());
         let src = source_id.to_string();
         let sh = shared.clone();
-        let capture = tokio::task::spawn_blocking(move || capture::start(&src, video, sh)).await??;
+        let v = video.clone();
+        let capture = tokio::task::spawn_blocking(move || capture::start(&src, v, sh)).await??;
 
-        // Áudio: começa a capturar antes de negociar; se falhar, segue só com vídeo.
-        let mut audio_warning = None;
-        let mut audio_mid = None;
-        let mut audio_capture = None;
-        if audio_plan != Plan::None {
-            let source = NativeAudioSource::new(AudioSourceOptions::default(), audio::convert::RATE, audio::convert::CHANNELS as u32, 0);
-            let s = source.clone();
-            match tokio::task::spawn_blocking(move || audio::start(&audio_plan, s)).await? {
-                Ok(Some(cap)) => {
-                    let track = factory.create_audio_track("telinha-audio", source);
-                    let at = pc.add_transceiver(
-                        MediaStreamTrack::Audio(track),
-                        RtpTransceiverInit {
-                            direction: RtpTransceiverDirection::SendOnly,
-                            stream_ids: vec!["telinha".into()],
-                            send_encodings: vec![RtpEncodingParameters {
-                                active: true,
-                                max_bitrate: Some(128_000),
-                                max_framerate: None,
-                                priority: Priority::High,
-                                rid: String::new(),
-                                scale_resolution_down_by: None,
-                                scalability_mode: None,
-                                has_ssrc: false,
-                                ssrc: 0,
-                            }],
-                        },
-                    )?;
-                    audio_mid = Some(at);
-                    audio_capture = Some(cap);
-                }
-                Ok(None) => {}
-                Err(e) => {
-                    log::warn!("áudio: {e}");
-                    audio_warning = Some(format!("Transmitindo sem áudio: {e}."));
-                }
-            }
-        }
+        // Áudio: a faixa existe sempre (com "Sem áudio" fica em silêncio), para dar
+        // para ligar ou trocar o áudio no meio da transmissão sem renegociar.
+        // A captura começa antes de negociar; se falhar, segue só com vídeo.
+        let audio_source = NativeAudioSource::new(AudioSourceOptions::default(), audio::convert::RATE, audio::convert::CHANNELS as u32, 0);
+        let track = factory.create_audio_track("telinha-audio", audio_source.clone());
+        let at = pc.add_transceiver(
+            MediaStreamTrack::Audio(track),
+            RtpTransceiverInit {
+                direction: RtpTransceiverDirection::SendOnly,
+                stream_ids: vec!["telinha".into()],
+                send_encodings: vec![RtpEncodingParameters {
+                    active: true,
+                    max_bitrate: Some(128_000),
+                    max_framerate: None,
+                    priority: Priority::High,
+                    rid: String::new(),
+                    scale_resolution_down_by: None,
+                    scalability_mode: None,
+                    has_ssrc: false,
+                    ssrc: 0,
+                }],
+            },
+        )?;
+        let audio_mid = Some(at);
+        let (audio_capture, audio_warning) = start_audio(audio_plan, audio_source.clone()).await;
 
         let offer = pc.create_offer(OfferOptions::default()).await?;
         let sdp = offer.to_string();
@@ -249,8 +242,39 @@ impl Publisher {
         });
         let low = Arc::new(AtomicBool::new(low_on));
         let live_preview = spawn_live_preview(shared.clone(), live_sink);
-        let monitor = spawn_monitor(app.clone(), link.clone(), pc.clone(), shared, low.clone());
-        Ok(Self { pc, capture, audio: audio_capture, video_sender, low, monitor, live_preview, audio_warning })
+        let monitor = spawn_monitor(app.clone(), link.clone(), pc.clone(), shared.clone(), low.clone());
+        Ok(Self {
+            pc,
+            capture,
+            audio: audio_capture,
+            video,
+            audio_source,
+            shared,
+            video_sender,
+            low,
+            monitor,
+            live_preview,
+            audio_warning,
+        })
+    }
+
+    /// O que uma captura nova precisa para alimentar esta transmissão.
+    pub fn video_target(&self) -> (NativeVideoSource, Arc<capture::Shared>) {
+        (self.video.clone(), self.shared.clone())
+    }
+
+    pub fn audio_target(&self) -> NativeAudioSource {
+        self.audio_source.clone()
+    }
+
+    /// Põe a captura de vídeo nova no lugar e devolve a antiga (para parar fora do lock).
+    pub fn swap_capture(&mut self, capture: Capture) -> Capture {
+        std::mem::replace(&mut self.capture, capture)
+    }
+
+    /// Põe a captura de áudio nova (ou nenhuma) e devolve a antiga.
+    pub fn swap_audio(&mut self, audio: Option<AudioCapture>) -> Option<AudioCapture> {
+        std::mem::replace(&mut self.audio, audio)
     }
 
     /// A camada 360p está ligada?
@@ -281,6 +305,19 @@ impl Publisher {
             self.capture.stop();
             self.pc.close();
         });
+    }
+}
+
+/// Começa a captura de áudio do plano na fonte dada, fora do runtime. Devolve a
+/// captura (None: sem áudio) e o aviso, se não deu para capturar.
+pub async fn start_audio(plan: Plan, source: NativeAudioSource) -> (Option<AudioCapture>, Option<String>) {
+    match tokio::task::spawn_blocking(move || audio::start(&plan, source)).await {
+        Ok(Ok(cap)) => (cap, None),
+        Ok(Err(e)) => {
+            log::warn!("áudio: {e}");
+            (None, Some(format!("Transmitindo sem áudio: {e}.")))
+        }
+        Err(e) => (None, Some(format!("Transmitindo sem áudio: {e}."))),
     }
 }
 

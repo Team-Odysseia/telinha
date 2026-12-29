@@ -51,6 +51,12 @@ async fn start_stream(source_id: String, audio: Option<audio::AudioChoice>, ctrl
     ctrl.inner().start_stream(source_id, audio.unwrap_or_default()).await
 }
 
+/// Troca a tela e o áudio sem parar a transmissão.
+#[tauri::command]
+async fn switch_source(source_id: String, audio: Option<audio::AudioChoice>, ctrl: Ctrl<'_>) -> Result<(), String> {
+    ctrl.inner().switch_source(source_id, audio.unwrap_or_default()).await
+}
+
 #[tauri::command]
 async fn list_audio_apps() -> Result<Vec<audio::AudioApp>, String> {
     tauri::async_runtime::spawn_blocking(audio::list_apps).await.map_err(|e| e.to_string())
@@ -265,7 +271,7 @@ pub fn run() {
                 api.prevent_close();
             }
         })
-        .invoke_handler(tauri::generate_handler![get_state, pair, confirm_pair, pending_pair, pending_update, install_update, check_update, unpair, list_sources, start_stream, stop_stream, list_audio_apps, get_audio_exclude, set_audio_exclude, preview_subscribe, preview_unsubscribe])
+        .invoke_handler(tauri::generate_handler![get_state, pair, confirm_pair, pending_pair, pending_update, install_update, check_update, unpair, list_sources, start_stream, switch_source, stop_stream, list_audio_apps, get_audio_exclude, set_audio_exclude, preview_subscribe, preview_unsubscribe])
         .build(tauri::generate_context!())
         .expect("erro ao iniciar o Telinha");
     app.run(|app, ev| {
