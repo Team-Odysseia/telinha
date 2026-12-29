@@ -29,10 +29,18 @@ describe("version store", () => {
   });
 
   it("deploy novo do site oferece recarregar; dispensar esconde até a próxima checagem", async () => {
-    const fn = mockFetch({ "/api/version": { protocol: 2, server: "s", latestApp: "0.1.12" }, "/version.json": { version: "def5678" } });
+    // O build carregado é o que o version.json dizia na primeira checagem.
+    const routes: Record<string, unknown> = {
+      "/api/version": { protocol: 2, server: "s", latestApp: "0.1.12" },
+      "/version.json": { version: "abc1234", build: "b1" },
+    };
+    const fn = mockFetch(routes);
     const v = useVersionStore();
     await v.check();
     expect(fn.mock.calls.find((c) => c[0] === "/version.json")?.[1]).toEqual({ cache: "no-store" });
+    expect(v.updateAvailable).toBe(false);
+    routes["/version.json"] = { version: "def5678", build: "b2" };
+    await v.check();
     expect(v.updateAvailable).toBe(true);
     v.dismissUpdate();
     expect(v.updateAvailable).toBe(false);
@@ -40,16 +48,22 @@ describe("version store", () => {
     expect(v.updateAvailable).toBe(true);
   });
 
-  it("mesmo deploy: sem aviso", async () => {
-    mockFetch({ "/api/version": { protocol: 2, server: "s", latestApp: "" }, "/version.json": { version: "abc1234" } });
+  it("merge que não muda o site (outro commit, mesmo build): sem aviso", async () => {
+    const routes: Record<string, unknown> = {
+      "/api/version": { protocol: 2, server: "s", latestApp: "" },
+      "/version.json": { version: "abc1234", build: "b1" },
+    };
+    mockFetch(routes);
     const v = useVersionStore();
+    await v.check();
+    routes["/version.json"] = { version: "def5678", build: "b1" };
     await v.check();
     expect(v.updateAvailable).toBe(false);
     expect(v.problems).toEqual([]);
   });
 
   it("acusa o app conectado desatualizado", async () => {
-    mockFetch({ "/api/version": { protocol: 2, server: "s", latestApp: "0.1.12" }, "/version.json": { version: "abc1234" } });
+    mockFetch({ "/api/version": { protocol: 2, server: "s", latestApp: "0.1.12" }, "/version.json": { version: "abc1234", build: "b1" } });
     const v = useVersionStore();
     await v.check();
     const room = useRoomStore();

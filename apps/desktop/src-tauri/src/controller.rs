@@ -235,22 +235,28 @@ impl Controller {
     /// O servidor pediu para ligar/desligar a camada 360p: aplica e confirma.
     pub fn on_low_layer(&self, enabled: bool) {
         self.low_wanted.store(enabled, Ordering::SeqCst);
-        let applied = match self.publisher.lock().unwrap().as_ref() {
-            Some(p) => p.set_low_layer(enabled),
-            None => return, // ainda conectando: start_stream aplica ao guardar
-        };
-        self.after_low_layer(enabled, applied);
+        // A trava da transmissão fica com quem aplica até o ack sair: assim o ack
+        // daqui e o do start_stream (pedido que chegou enquanto conectava) nunca
+        // saem fora de ordem.
+        let slot = self.publisher.lock().unwrap();
+        let Some(p) = slot.as_ref() else { return }; // ainda conectando: start_stream aplica ao guardar
+        let ok = self.send_low_ack(enabled, p.set_low_layer(enabled));
+        drop(slot);
+        if ok {
+            self.update(|s| s.low_layer = enabled);
+        }
     }
 
-    fn after_low_layer(&self, enabled: bool, applied: anyhow::Result<()>) {
+    /// Confirma ao servidor a camada 360p aplicada (false: não deu para aplicar).
+    fn send_low_ack(&self, enabled: bool, applied: anyhow::Result<()>) -> bool {
         if let Err(e) = applied {
             log::warn!("camada 360p: {e}");
-            return;
+            return false;
         }
         if let Some(l) = self.link.lock().unwrap().clone() {
             l.send(Envelope::new("low_layer_ack", json!(LowLayer { enabled })));
         }
-        self.update(|s| s.low_layer = enabled);
+        true
     }
 
     pub async fn on_disconnected(self: &Arc<Self>, err: Option<String>) {
@@ -372,15 +378,18 @@ impl Controller {
         match Publisher::start(&self.app, &self.factory, &link, &source_id, plan, &code, on_fail).await {
             Ok(p) => {
                 let warning = p.audio_warning.clone();
-                let low_layer = p.low_layer();
                 let mut slot = self.publisher.lock().unwrap();
                 if self.generation.load(Ordering::SeqCst) != my {
                     p.close(); // acabou enquanto conectava
                     link.send(Envelope::new("stream_stop", Value::Null));
                     return Err("A transmissão foi encerrada.".into());
                 }
-                // low_layer que chegou enquanto conectava.
-                let low = self.low_wanted.load(Ordering::SeqCst).then(|| p.set_low_layer(true));
+                // low_layer que chegou enquanto conectava (o ack sai ainda com a trava).
+                if self.low_wanted.load(Ordering::SeqCst) {
+                    let applied = p.set_low_layer(true);
+                    self.send_low_ack(true, applied);
+                }
+                let low_layer = p.low_layer();
                 *slot = Some(p);
                 drop(slot);
                 self.update(|s| {
@@ -390,9 +399,6 @@ impl Controller {
                     s.idle_warning = None;
                     s.warning = warning;
                 });
-                if let Some(applied) = low {
-                    self.after_low_layer(true, applied);
-                }
                 Ok(())
             }
             Err(e) => {

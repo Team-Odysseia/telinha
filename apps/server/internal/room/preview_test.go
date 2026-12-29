@@ -66,14 +66,28 @@ func TestPreviewRejectsNonOwnerAndBadImages(t *testing.T) {
 	}
 }
 
-func TestPreviewBeforeReadyIsRejected(t *testing.T) {
+func TestPreviewBeforeReadyIsHeldUntilReady(t *testing.T) {
 	x := newTrio(t)
+	// Antes de a Cloudflare responder (sem sessão) não há transmissão para guardar.
+	wantErr(t, handle(x.sb, protocol.TypeStreamPreviewSend, jpeg("QUJD")), protocol.ErrStreamNotFound)
 	if err := handle(x.sb, protocol.TypeStreamStart, protocol.StreamStart{Offer: "O", VideoMid: "0"}); err != nil {
 		t.Fatal(err)
 	}
-	wantErr(t, handle(x.sb, protocol.TypeStreamPreviewSend, jpeg("QUJD")), protocol.ErrStreamNotFound)
+	// A foto pode chegar antes do stream_ready (no app, a prévia não passa pela
+	// fila de mídia): fica guardada, sem repassar a ninguém.
+	if err := handle(x.sb, protocol.TypeStreamPreviewSend, jpeg("QUJD")); err != nil {
+		t.Fatal(err)
+	}
 	if x.cc.Count(protocol.TypeStreamPreview) != 0 {
 		t.Fatal("não deveria repassar antes de pronta")
+	}
+	// Ao ficar pronta, a sala recebe a foto logo depois do stream_started.
+	if err := handle(x.sb, protocol.TypeStreamReady, struct{}{}); err != nil {
+		t.Fatal(err)
+	}
+	id := streamOf(t, x.cc).ID
+	if p := previewOf(t, x.cc); p.StreamID != id || p.Image != protocol.PreviewPrefix+"QUJD" {
+		t.Fatalf("stream_preview = %+v", p)
 	}
 }
 

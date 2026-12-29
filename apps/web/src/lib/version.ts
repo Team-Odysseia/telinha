@@ -46,8 +46,11 @@ export function versionProblems(input: {
   const { webProtocol, server, app } = input;
   if (!server) return [];
   const out: VersionProblem[] = [];
-  if (webProtocol !== server.protocol) {
+  if (webProtocol < server.protocol) {
     out.push({ kind: "web", message: "O site está desatualizado. Recarregue a página." });
+  } else if (webProtocol > server.protocol) {
+    // O site novo chegou antes do servidor novo (a Vercel e o Railway terminam em momentos diferentes).
+    out.push({ kind: "web", message: "O servidor ainda está sendo atualizado. Espere alguns minutos e recarregue a página." });
   }
   if (app) {
     const latest = server.latestApp;
@@ -72,8 +75,12 @@ export function versionProblems(input: {
   return out;
 }
 
-/** Há um deploy novo do site? Nunca para "dev" nem quando não deu para saber. */
-export function shouldOfferReload(current: string, deployed: string | null | undefined): boolean {
-  if (!current || !deployed || current === "dev" || deployed === "dev") return false;
-  return current !== deployed;
+/**
+ * Há um deploy novo do site? Compara o build carregado (o que o version.json
+ * dizia quando a página abriu) com o publicado agora. O build é um hash dos
+ * arquivos gerados: um merge que não muda o site não gera aviso.
+ */
+export function shouldOfferReload(loaded: string | null | undefined, deployed: string | null | undefined): boolean {
+  if (!loaded || !deployed) return false;
+  return loaded !== deployed;
 }

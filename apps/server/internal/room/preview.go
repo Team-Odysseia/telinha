@@ -33,7 +33,7 @@ func validPreview(img string) bool {
 }
 
 // streamPreview guarda a foto da transmissão e a repassa à sala, inclusive ao
-// dono. Só o publicador de uma transmissão pronta manda (out != nil: o app
+// dono. Só o publicador manda (out != nil: o app
 // pareado). Não fala com a Cloudflare.
 func (s *Session) streamPreview(payload json.RawMessage, out Conn) *protocol.Error {
 	r := s.room
@@ -44,7 +44,9 @@ func (s *Session) streamPreview(payload json.RawMessage, out Conn) *protocol.Err
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	st := r.byOwner[s.id]
-	if r.activeLocked(s) == nil || st == nil || st.pub != out || !st.ready {
+	// Antes do stream_ready a foto fica guardada (no app ela pode passar à frente
+	// do stream_ready, que vai pela fila de mídia) e sai junto com o stream_started.
+	if r.activeLocked(s) == nil || st == nil || st.pub != out || st.ended || st.session == "" {
 		return errStreamNotFound
 	}
 	if !validPreview(req.Image) {
@@ -55,6 +57,9 @@ func (s *Session) streamPreview(payload json.RawMessage, out Conn) *protocol.Err
 		return nil
 	}
 	st.preview, st.previewAt = req.Image, now
+	if !st.ready {
+		return nil
+	}
 	r.broadcast(protocol.Make(protocol.TypeStreamPreview, protocol.StreamPreview{StreamID: st.id, Image: st.preview}), uuid.Nil)
 	return nil
 }

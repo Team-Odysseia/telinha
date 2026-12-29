@@ -48,9 +48,15 @@ describe("versionProblems", () => {
     expect(versionProblems({ webProtocol: 2, server: null, app: { version: "0.0.1", protocol: 1 } })).toEqual([]);
   });
 
-  it("site num protocolo diferente do servidor", () => {
+  it("site num protocolo mais antigo que o servidor", () => {
     expect(versionProblems({ webProtocol: 1, server })).toEqual([
       { kind: "web", message: "O site está desatualizado. Recarregue a página." },
+    ]);
+  });
+
+  it("site mais novo que o servidor (deploys terminando em momentos diferentes)", () => {
+    expect(versionProblems({ webProtocol: 3, server })).toEqual([
+      { kind: "web", message: "O servidor ainda está sendo atualizado. Espere alguns minutos e recarregue a página." },
     ]);
   });
 
@@ -80,15 +86,14 @@ describe("versionProblems", () => {
 });
 
 describe("shouldOfferReload", () => {
-  it("avisa quando o site publicado é outro", () => {
-    expect(shouldOfferReload("abc1234", "def5678")).toBe(true);
-    expect(shouldOfferReload("abc1234", "abc1234")).toBe(false);
+  it("avisa quando o build publicado é outro que o carregado", () => {
+    expect(shouldOfferReload("b1", "b2")).toBe(true);
+    expect(shouldOfferReload("b1", "b1")).toBe(false);
   });
 
-  it("dev ou versão desconhecida nunca avisa", () => {
-    expect(shouldOfferReload("dev", "def5678")).toBe(false);
-    expect(shouldOfferReload("abc1234", "dev")).toBe(false);
-    expect(shouldOfferReload("abc1234", null)).toBe(false);
-    expect(shouldOfferReload("abc1234", "")).toBe(false);
+  it("build desconhecido nunca avisa", () => {
+    expect(shouldOfferReload(null, "b2")).toBe(false);
+    expect(shouldOfferReload("b1", null)).toBe(false);
+    expect(shouldOfferReload("b1", "")).toBe(false);
   });
 });

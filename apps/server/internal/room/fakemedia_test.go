@@ -37,6 +37,12 @@ func (f *FakeMedia) Fail(method string) {
 	f.mu.Unlock()
 }
 
+func (f *FakeMedia) Unfail(method string) {
+	f.mu.Lock()
+	delete(f.fail, method)
+	f.mu.Unlock()
+}
+
 // Block faz method esperar até o canal devolvido ser fechado.
 func (f *FakeMedia) Block(method string) chan struct{} {
 	f.mu.Lock()

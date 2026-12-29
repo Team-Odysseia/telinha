@@ -290,6 +290,9 @@ func (s *Session) streamReady() *protocol.Error {
 	}
 	st.startedAt = r.mgr.clock.Now()
 	r.broadcast(protocol.Make(protocol.TypeStreamStarted, st.info()), uuid.Nil)
+	if st.preview != "" {
+		r.broadcast(protocol.Make(protocol.TypeStreamPreview, protocol.StreamPreview{StreamID: st.id, Image: st.preview}), uuid.Nil)
+	}
 	r.updateIdleLocked(st)
 	r.changedAllLocked() // os apps dos outros passam a mostrar "Fulano está transmitindo"
 	return nil
@@ -564,16 +567,12 @@ func (s *Session) setLayer(ctx context.Context, payload json.RawMessage) *protoc
 		r.mu.Unlock()
 		return nil
 	}
-	session, mid := w.session, w.videoMid
+	job := layerJob{r, st, w, w.session, w.videoMid, rid}
 	r.mu.Unlock()
 
-	if err := r.mgr.opts.Media.SetLayer(ctx, session, mid, rid); err != nil {
-		slog.Warn("falha ao trocar camada na Cloudflare", "err", err)
+	if err := r.mgr.applyLayerJobs(ctx, []layerJob{job}); err != nil {
 		return errMediaUnavailable.WithRef(ref)
 	}
-	r.mu.Lock()
-	w.rid = rid
-	r.mu.Unlock()
 	return nil
 }
 

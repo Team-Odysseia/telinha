@@ -337,3 +337,57 @@ func TestLowLayerQualityCapTurnedOnAsksPublisher(t *testing.T) {
 		t.Fatalf("SetLayer = %v", got)
 	}
 }
+
+// O espectador volta a querer 720p enquanto o SetLayer "b" do ack ainda está na
+// Cloudflare: no fim ele precisa estar no "a" (e não preso no 360p, que vai desligar).
+func TestLowLayerSetLayerHighDuringAckSwitchEndsOnHigh(t *testing.T) {
+	x := newTrio(t)
+	id := startOnDemand(t, x)
+	watchReady(t, x, x.sc, x.cc, id, protocol.LayerLow)
+	sess := subSession(t, x.e.media, 0)
+
+	release := x.e.media.Block("SetLayer")
+	done := make(chan *protocol.Error, 1)
+	go func() { done <- handle(x.sb, protocol.TypeLowLayerAck, protocol.LowLayer{Enabled: true}) }()
+	eventually(t, func() bool { return len(setLayerCalls(x.e.media, sess)) == 1 })
+	// Durante a troca para "b", pede 720p de volta.
+	if err := handle(x.sc, protocol.TypeSetLayer, protocol.WatchRequest{StreamID: id, Layer: protocol.LayerHigh}); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, func() bool {
+		got := setLayerCalls(x.e.media, sess)
+		return len(got) >= 2 && got[len(got)-1] == "a"
+	})
+	// Ninguém quer o 360p: desliga 15 s depois e nenhum espectador fica nele.
+	x.e.clock.Advance(15 * time.Second)
+	eventually(t, func() bool { return len(lowLayers(t, x.cb)) == 2 })
+	got := setLayerCalls(x.e.media, sess)
+	if got[len(got)-1] != "a" {
+		t.Fatalf("SetLayer = %v", got)
+	}
+}
+
+// Se alguém ainda está recebendo o "b" quando o 360p vai desligar (troca que
+// falhou), o servidor o move para o "a" antes: senão o vídeo congela.
+func TestLowLayerOffMovesStragglersToHigh(t *testing.T) {
+	x := newTrio(t)
+	id := startOnDemand(t, x)
+	watchReady(t, x, x.sc, x.cc, id, protocol.LayerLow)
+	sess := subSession(t, x.e.media, 0)
+	ack(t, x.sb, true)
+	// A volta para o 720p falha na Cloudflare: o espectador fica no "b".
+	x.e.media.Fail("SetLayer")
+	_ = handle(x.sc, protocol.TypeSetLayer, protocol.WatchRequest{StreamID: id, Layer: protocol.LayerHigh})
+	x.e.media.Unfail("SetLayer")
+	failed := len(setLayerCalls(x.e.media, sess))
+	x.e.clock.Advance(15 * time.Second)
+	eventually(t, func() bool {
+		got := setLayerCalls(x.e.media, sess)
+		return len(got) > failed && got[len(got)-1] == "a"
+	})
+	eventually(t, func() bool { return len(lowLayers(t, x.cb)) == 2 })
+}

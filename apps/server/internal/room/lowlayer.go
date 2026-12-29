@@ -76,7 +76,22 @@ func (r *Room) updateLowLocked(st *stream) {
 			return
 		}
 		st.lowAsked, st.lowOn = false, false
-		r.toPublisherLocked(st, protocol.Make(protocol.TypeLowLayer, protocol.LowLayer{Enabled: false}))
+		// Quem ainda recebe o "b" (uma troca que falhou ou chegou atrasada) vai
+		// para o "a" antes de o publicador parar de mandar o 360p: senão congela.
+		jobs := r.layerJobsLocked(st, nil)
+		if len(jobs) == 0 {
+			r.toPublisherLocked(st, protocol.Make(protocol.TypeLowLayer, protocol.LowLayer{Enabled: false}))
+			return
+		}
+		go func() {
+			r.mgr.applyLayerJobs(context.Background(), jobs)
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			// A demanda pode ter voltado enquanto isso (aí o 360p continua).
+			if !st.ended && !st.lowAsked {
+				r.toPublisherLocked(st, protocol.Make(protocol.TypeLowLayer, protocol.LowLayer{Enabled: false}))
+			}
+		}()
 	})
 }
 
@@ -118,6 +133,7 @@ func (s *Session) lowLayerAck(ctx context.Context, payload json.RawMessage, out 
 // layerJob é uma troca de camada a fazer na Cloudflare, fora do lock.
 type layerJob struct {
 	r       *Room
+	st      *stream
 	w       *watch
 	session string
 	mid     string
@@ -136,23 +152,43 @@ func (r *Room) layerJobsLocked(st *stream, only *watch) []layerJob {
 			continue
 		}
 		if rid := r.targetRidLocked(st, w); rid != w.rid {
-			jobs = append(jobs, layerJob{r, w, w.session, w.videoMid, rid})
+			jobs = append(jobs, layerJob{r, st, w, w.session, w.videoMid, rid})
 		}
 	}
 	return jobs
 }
 
 // applyLayerJobs troca as camadas na Cloudflare, sem segurar lock nenhum.
-func (m *Manager) applyLayerJobs(ctx context.Context, jobs []layerJob) {
+// Depois de cada troca confere de novo a camada que a assinatura deveria
+// receber: ela pode ter mudado durante a chamada (set_layer do espectador, ack
+// do publicador, teto do admin), e quem terminar por último acerta o estado.
+// Devolve o primeiro erro.
+func (m *Manager) applyLayerJobs(ctx context.Context, jobs []layerJob) error {
+	var first error
 	for _, j := range jobs {
-		if err := m.opts.Media.SetLayer(ctx, j.session, j.mid, j.rid); err != nil {
-			slog.Warn("falha ao trocar camada na Cloudflare", "err", err)
-			continue
+		rid := j.rid
+		for tries := 0; tries < 4; tries++ {
+			err := m.opts.Media.SetLayer(ctx, j.session, j.mid, rid)
+			if err != nil {
+				slog.Warn("falha ao trocar camada na Cloudflare", "err", err)
+				if first == nil {
+					first = err
+				}
+				break
+			}
+			j.r.mu.Lock()
+			if j.w.gone {
+				j.r.mu.Unlock()
+				break
+			}
+			j.w.rid = rid
+			next := j.r.targetRidLocked(j.st, j.w)
+			j.r.mu.Unlock()
+			if next == rid {
+				break
+			}
+			rid = next
 		}
-		j.r.mu.Lock()
-		if !j.w.gone {
-			j.w.rid = j.rid
-		}
-		j.r.mu.Unlock()
 	}
+	return first
 }
