@@ -12,7 +12,7 @@ Nenhuma bloqueia o uso. Entram quando tocar no código vizinho ou numa rodada de
 - Credenciais TURN compartilhadas por 6 h, sem revogação para expulsos/banidos nem renovação no cliente.
 - `Subscribe` parcialmente falho deixa track aberta; `CloseTracks` não é repetido em falha.
 - `stream_ready` não carrega o id da tentativa; `watch_offer` sem nonce.
-- Limite de leitura de 16 KiB no WebSocket pode ser pequeno para SDP com muitos candidatos.
+- ~~Limite de leitura de 16 KiB no WebSocket~~: subiu para 64 KiB na rodada de 2026-12-29 (prévia).
 - Orçamento: consumo dos últimos segundos perdido ao encerrar assinatura/servidor; transmissão pode ficar pronta logo após a trava; trava no boot só no primeiro tick; motivo do ban medido em bytes.
 - Validar `BUDGET_LOCK_GB` ≤ `BUDGET_FREE_GB` no boot.
 
@@ -29,6 +29,10 @@ Nenhuma bloqueia o uso. Entram quando tocar no código vizinho ou numa rodada de
 
 ## App
 - Ver a lista de minors em `01-fechar-plano-4.md`.
+- Tirar o instalador NSIS da release (e a chave `windows-x86_64` do `latest.json`) quando todos os amigos
+  tiverem passado da 0.1.1 para o exe portátil.
+- Monitor de qualidade do site: com quem transmite e assiste na mesma máquina lenta, congelamentos reais
+  levam o espectador ao 360p por 60 s (e mantêm o 360p ligado). Rever o critério se acontecer entre máquinas diferentes.
 
 ## Teste instável
 - `salas.spec.ts › cria sala e outra pessoa entra pelo link` falhou 1 vez no Firefox sob a carga do E2E de mídia (rodada seguinte 28/28).
