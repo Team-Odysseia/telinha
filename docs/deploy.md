@@ -45,7 +45,16 @@ Três peças:
 5. Ainda em Networking, **remova o domínio `*.up.railway.app`** gerado: com ele, dá para
    acessar o backend por fora do domínio próprio.
 
-## 3. Cloudflare Pages: site
+## 3. Site
+
+**Em uso: Vercel** (decisão do usuário em 2026-12-29). Projeto com **Root Directory** `apps/web` e branch de
+produção `main`; variáveis `VITE_API_URL=https://api.telinha.odysseia.dev` e `VITE_DEV_PUBLISH=false`; domínio
+`telinha.odysseia.dev`. O `apps/web/vercel.json` manda toda rota para o `index.html` (sem isso, abrir
+`/l/CODIGO` direto dá 404) e define os cabeçalhos de segurança.
+
+Alternativa (não usada): Cloudflare Pages, abaixo.
+
+### Cloudflare Pages
 
 1. **Workers & Pages → Create → Pages → Connect to Git → Team-Odysseia/telinha**.
 2. Configuração de build (**Production branch:** `main`; em **Preview deployments**, deixe só a `dev` ou desligue):
