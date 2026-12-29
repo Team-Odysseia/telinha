@@ -329,13 +329,22 @@ fn spawn_monitor(app: AppHandle, link: Arc<Link>, pc: PeerConnection, shared: Ar
         let mut tick = tokio::time::interval(Duration::from_secs(1));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut prev: Option<stats::Sample> = None;
+        let mut ticks: u64 = 0;
         let mut room_sent: Option<(Arc<PreviewFrame>, Instant)> = None;
         loop {
             tick.tick().await;
             if let Ok(list) = pc.get_stats().await {
-                let cur = stats::sample(&list, t0.elapsed().as_secs_f64(), shared.late_frames.load(Ordering::Relaxed));
+                let cur = stats::sample(&list, t0.elapsed().as_secs_f64(), shared.counters());
                 if let Some(p) = &prev {
-                    let _ = app.emit("stats", stats::rates(p, &cur, low.load(Ordering::SeqCst)));
+                    let r = stats::rates(p, &cur, low.load(Ordering::SeqCst));
+                    ticks += 1;
+                    if ticks % 10 == 0 {
+                        log::info!(
+                            "vídeo: {} ({}) {}x{} {:.0} fps, {:.0} kbps, perdidos {:.1}/s, encode {:.1} ms, captura {:.1} ms, limite {}",
+                            r.codec, r.encoder, r.width, r.height, r.fps, r.high_kbps, r.dropped_fps, r.encode_ms, r.capture_ms, r.limitation
+                        );
+                    }
+                    let _ = app.emit("stats", r);
                 }
                 prev = Some(cur);
             }

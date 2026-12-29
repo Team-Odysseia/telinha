@@ -46,6 +46,12 @@ export interface StreamStats {
   fps: number;
   droppedFps: number;
   limitation: "none" | "cpu" | "bandwidth" | "other";
+  codec: string;
+  encoder: string;
+  width: number;
+  height: number;
+  encodeMs: number;
+  captureMs: number;
 }
 
 export interface UpdateCheck {

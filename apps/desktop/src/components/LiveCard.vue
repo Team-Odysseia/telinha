@@ -115,6 +115,15 @@ const limitation = computed(() => {
   }
 });
 
+/** Codec, encoder, tamanho e custo por quadro: para entender travadas. */
+const details = computed(() => {
+  const s = last.value;
+  if (!s || !s.codec) return null;
+  const size = s.width && s.height ? ` · ${s.width}×${s.height}` : "";
+  return `${s.codec}${s.encoder ? ` (${s.encoder})` : ""}${size} · encode ${s.encodeMs.toFixed(1)} ms · captura ${s.captureMs.toFixed(1)} ms`;
+});
+const detailsTitle = "Encode e captura: tempo médio por quadro. Acima de ~30 ms o FPS cai.";
+
 const stop = () => invoke("stop_stream");
 </script>
 
@@ -164,6 +173,9 @@ const stop = () => invoke("stop_stream");
         <p v-if="limitation || last" class="flex shrink-0 items-center gap-2 text-xs">
           <span v-if="limitation" class="rounded-md bg-accent-2/15 px-2 py-0.5 text-accent-2">{{ limitation }}</span>
           <span v-if="last" class="ml-auto text-muted tabular-nums">{{ Math.round(last.fps) }} fps</span>
+        </p>
+        <p v-if="details" class="shrink-0 text-xs text-muted tabular-nums" data-testid="stats-details" :title="detailsTitle">
+          {{ details }}
         </p>
         <button class="mt-auto shrink-0 rounded-lg bg-danger px-4 py-2.5 font-semibold text-bg" @click="stop">
           Parar transmissão

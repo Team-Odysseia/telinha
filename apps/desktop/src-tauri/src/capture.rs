@@ -12,6 +12,7 @@ use libwebrtc::video_source::native::NativeVideoSource;
 use serde::Serialize;
 
 use crate::preview::{self, PreviewFrame};
+use crate::stats;
 
 pub const MAX_W: i32 = 1280;
 pub const MAX_H: i32 = 720;
@@ -31,6 +32,10 @@ pub struct Shared {
     pub live: AtomicBool,
     /// Quadros que a captura deixou de pegar porque atrasou mais de 33 ms.
     pub late_frames: AtomicU64,
+    /// Microssegundos gastos convertendo e reduzindo quadros (acumulado).
+    pub busy_us: AtomicU64,
+    /// Quadros que passaram pela conversão (acumulado).
+    pub frames: AtomicU64,
 }
 
 impl Shared {
@@ -39,6 +44,21 @@ impl Shared {
             *self.preview.lock().unwrap() = Some(Arc::new(f));
             self.preview_seq.fetch_add(1, Ordering::SeqCst);
         }
+    }
+
+    /// Contadores para o `stats`.
+    pub fn counters(&self) -> stats::CaptureCounters {
+        stats::CaptureCounters {
+            late: self.late_frames.load(Ordering::Relaxed),
+            busy_us: self.busy_us.load(Ordering::Relaxed),
+            frames: self.frames.load(Ordering::Relaxed),
+        }
+    }
+
+    /// Conta um quadro processado que começou em `t0`.
+    fn count_frame(&self, t0: Instant) {
+        self.busy_us.fetch_add(t0.elapsed().as_micros() as u64, Ordering::Relaxed);
+        self.frames.fetch_add(1, Ordering::Relaxed);
     }
 
     /// Hora de guardar outro quadro da prévia? Ao vivo, todo quadro; senão um por segundo.
@@ -179,6 +199,7 @@ pub fn start(source_id: &str, video: NativeVideoSource, shared: Arc<Shared>) -> 
             let mut last_preview = None;
             cap.start_capture(src, move |res| {
                 if let Ok(f) = res {
+                    let t0 = Instant::now();
                     let (fw, fh) = (f.width(), f.height());
                     if fw < 2 || fh < 2 {
                         return;
@@ -193,6 +214,7 @@ pub fn start(source_id: &str, video: NativeVideoSource, shared: Arc<Shared>) -> 
                     let (tw, th) = fit_720(fw, fh);
                     let mut frame = VideoFrame::new(VideoRotation::VideoRotation0, if (tw, th) == (fw, fh) { full } else { full.scale(tw, th) });
                     frame.timestamp_us = now_us();
+                    sh.count_frame(t0);
                     video.capture_frame(&frame);
                 }
             });
@@ -221,6 +243,7 @@ fn synthetic(video: NativeVideoSource, stop: Arc<AtomicBool>, shared: &Shared) {
     let mut next = Instant::now();
     let mut last_preview = None;
     while !stop.load(Ordering::SeqCst) {
+        let t0 = Instant::now();
         let mut buf = I420Buffer::new(w, h);
         let (sy, _, _) = buf.strides();
         let (y, u, v) = buf.data_mut();
@@ -241,6 +264,7 @@ fn synthetic(video: NativeVideoSource, stop: Arc<AtomicBool>, shared: &Shared) {
         }
         let mut frame = VideoFrame::new(VideoRotation::VideoRotation0, buf);
         frame.timestamp_us = now_us();
+        shared.count_frame(t0);
         video.capture_frame(&frame);
         t = t.wrapping_add(1);
         pace(&mut next, shared);
@@ -297,6 +321,9 @@ mod tests {
         std::thread::sleep(Duration::from_millis(300));
         let before = shared.preview_seq.load(Ordering::SeqCst);
         assert!(before > 0, "a primeira captura não guardou quadros");
+        let c = shared.counters();
+        assert!(c.frames > 0, "a captura não contou os quadros");
+        assert!(c.busy_us > 0, "a captura não mediu o tempo gasto");
 
         let mut second = start("synthetic", video.clone(), shared.clone()).unwrap();
         first.stop();
