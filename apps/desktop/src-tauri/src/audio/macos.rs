@@ -21,6 +21,16 @@ unsafe extern "C" {
         errlen: c_int,
     ) -> *mut c_void;
     fn telinha_tap_stop(handle: *mut c_void);
+    fn telinha_matching(patterns: *const *const c_char, count: c_int, out: *mut u32, max: c_int) -> c_int;
+}
+
+/// Processos de áudio que casam com os padrões (muda quando um app abre ou fecha).
+pub fn fingerprint(_include: bool, patterns: &[String]) -> Vec<u32> {
+    let cpats: Vec<CString> = patterns.iter().filter_map(|p| CString::new(p.as_str()).ok()).collect();
+    let ptrs: Vec<*const c_char> = cpats.iter().map(|c| c.as_ptr()).collect();
+    let mut out = [0u32; 256];
+    let n = unsafe { telinha_matching(ptrs.as_ptr(), ptrs.len() as c_int, out.as_mut_ptr(), out.len() as c_int) };
+    out[..n.max(0) as usize].to_vec()
 }
 
 extern "C" fn on_app(ctx: *mut c_void, id: *const c_char, name: *const c_char, playing: c_int) {

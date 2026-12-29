@@ -52,9 +52,35 @@ fn processes() -> Vec<Proc> {
     out
 }
 
+/// Apps de voz: parte do nome (ex.: "discord" pega DiscordPTB.exe).
 fn matches(exe: &str, patterns: &[String]) -> bool {
     let e = exe.to_lowercase();
     patterns.iter().any(|p| !p.trim().is_empty() && e.contains(&p.trim().to_lowercase()))
+}
+
+/// Apps escolhidos: o nome exato do executável (vem da lista ou da janela).
+fn is_app(exe: &str, apps: &[String]) -> bool {
+    apps.iter().any(|a| a.trim().eq_ignore_ascii_case(exe))
+}
+
+/// O processo tem um descendente entre `targets`?
+fn has_descendant(pid: u32, procs: &[Proc], targets: &HashSet<u32>) -> bool {
+    let parent: HashMap<u32, u32> = procs.iter().map(|p| (p.pid, p.parent)).collect();
+    targets.iter().any(|&t| {
+        let mut cur = t;
+        for _ in 0..32 {
+            match parent.get(&cur) {
+                Some(&pp) if pp != 0 && pp != cur => {
+                    if pp == pid {
+                        return true;
+                    }
+                    cur = pp;
+                }
+                _ => break,
+            }
+        }
+        false
+    })
 }
 
 /// Processos escolhidos cujo pai não foi escolhido: o loopback da árvore pega os filhos.
@@ -138,6 +164,9 @@ pub fn window_app(window_id: &str) -> Option<String> {
 /// Um loopback de processo: entrega f32 estéreo 48 kHz até `stop`.
 fn loopback(pid: u32, include_tree: bool, stop: Arc<AtomicBool>, mut out: impl FnMut(&[f32]) + Send + 'static) -> Result<JoinHandle<()>> {
     let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<()>>();
+    // Se a ativação demorar demais, a thread é abandonada e precisa parar sozinha.
+    let abandoned = Arc::new(AtomicBool::new(false));
+    let gave_up = abandoned.clone();
     let t = std::thread::Builder::new().name("telinha-loopback".into()).spawn(move || {
         let mut run = || -> Result<()> {
             let _ = mta();
@@ -150,11 +179,14 @@ fn loopback(pid: u32, include_tree: bool, stop: Arc<AtomicBool>, mut out: impl F
             let _ = ready_tx.send(Ok(()));
             let mut bytes: VecDeque<u8> = VecDeque::new();
             let mut floats: Vec<f32> = Vec::new();
-            while !stop.load(Ordering::SeqCst) {
+            while !stop.load(Ordering::SeqCst) && !gave_up.load(Ordering::SeqCst) {
                 if h.wait_for_event(200).is_err() {
                     continue;
                 }
-                cap.read_from_device_to_deque(&mut bytes)?;
+                // Lê todos os pacotes acumulados, não só um por evento.
+                while cap.get_next_packet_size()?.unwrap_or(0) > 0 {
+                    cap.read_from_device_to_deque(&mut bytes)?;
+                }
                 let usable = bytes.len() / (4 * CH) * (4 * CH);
                 if usable == 0 {
                     continue;
@@ -185,7 +217,10 @@ fn loopback(pid: u32, include_tree: bool, stop: Arc<AtomicBool>, mut out: impl F
     match ready_rx.recv_timeout(Duration::from_secs(5)) {
         Ok(Ok(())) => Ok(t),
         Ok(Err(e)) => Err(e),
-        Err(_) => Err(anyhow!("o áudio não começou")),
+        Err(_) => {
+            abandoned.store(true, Ordering::SeqCst);
+            Err(anyhow!("o áudio não começou"))
+        }
     }
 }
 
@@ -195,12 +230,6 @@ struct Mixer {
 }
 
 impl Mixer {
-    fn input(&self, pid: u32) -> Arc<Mutex<VecDeque<f32>>> {
-        let q = Arc::new(Mutex::new(VecDeque::new()));
-        self.inputs.lock().unwrap().push((pid, q.clone(), false));
-        q
-    }
-
     fn has(&self, pid: u32) -> bool {
         self.inputs.lock().unwrap().iter().any(|(p, _, _)| *p == pid)
     }
@@ -245,46 +274,62 @@ fn mixed(initial: Vec<u32>, refresh: Option<Box<dyn Fn() -> Vec<u32> + Send>>, s
             if mixer.has(pid) {
                 return Ok(());
             }
-            let q = mixer.input(pid);
+            let q = Arc::new(Mutex::new(VecDeque::new()));
             let t = loopback(pid, true, stop.clone(), push_to(&q))?;
+            mixer.inputs.lock().unwrap().push((pid, q, false));
             threads.lock().unwrap().push(t);
             Ok(())
         }
     };
     let mut started = 0;
-    for pid in initial {
+    for &pid in &initial {
         match add(pid) {
             Ok(()) => started += 1,
             Err(e) => log::warn!("áudio do processo {pid}: {e}"),
         }
     }
-    if started == 0 && refresh.is_none() {
-        return Err(anyhow!("nenhum app escolhido está tocando ou aberto"));
+    if started == 0 && (!initial.is_empty() || refresh.is_none()) {
+        stop.store(true, Ordering::SeqCst);
+        return Err(anyhow!("não foi possível capturar o áudio dos apps"));
     }
+    // Novas sessões entram por uma thread própria: ativar um loopback leva tempo
+    // e não pode atrasar o relógio da mistura.
+    let watcher = refresh.map(|r| {
+        let stop = stop.clone();
+        std::thread::spawn(move || {
+            while !stop.load(Ordering::SeqCst) {
+                for _ in 0..12 {
+                    std::thread::sleep(Duration::from_millis(250));
+                    if stop.load(Ordering::SeqCst) {
+                        return;
+                    }
+                }
+                for pid in r() {
+                    if let Err(e) = add(pid) {
+                        log::warn!("áudio do processo {pid}: {e}");
+                    }
+                }
+            }
+        })
+    });
     let clock = {
         let (stop, mixer) = (stop.clone(), mixer.clone());
         std::thread::Builder::new().name("telinha-mixer".into()).spawn(move || {
             let mut block = vec![0f32; 480 * CH];
-            let start = Instant::now();
+            let mut start = Instant::now();
             let mut n: u64 = 0;
-            let mut last_refresh = Instant::now();
             while !stop.load(Ordering::SeqCst) {
                 mixer.tick(&mut block);
                 sink(&block, CH, RATE as f64);
                 n += 1;
-                if let Some(r) = &refresh {
-                    if last_refresh.elapsed() > Duration::from_secs(3) {
-                        last_refresh = Instant::now();
-                        for pid in r() {
-                            if let Err(e) = add(pid) {
-                                log::warn!("áudio do processo {pid}: {e}");
-                            }
-                        }
-                    }
-                }
                 let due = start + Duration::from_millis(n * 10);
-                if let Some(w) = due.checked_duration_since(Instant::now()) {
+                let now = Instant::now();
+                if let Some(w) = due.checked_duration_since(now) {
                     std::thread::sleep(w);
+                } else if now - due > Duration::from_millis(100) {
+                    // Muito atrasado (máquina ocupada): recomeça o relógio em vez de disparar em rajada.
+                    start = now;
+                    n = 0;
                 }
             }
         })?
@@ -292,6 +337,9 @@ fn mixed(initial: Vec<u32>, refresh: Option<Box<dyn Fn() -> Vec<u32> + Send>>, s
     Ok(Box::new(move || {
         stop.store(true, Ordering::SeqCst);
         let _ = clock.join();
+        if let Some(w) = watcher {
+            let _ = w.join();
+        }
         for t in threads.lock().unwrap().drain(..) {
             let _ = t.join();
         }
@@ -303,19 +351,39 @@ fn non_voice_session_roots(exclude: &[String]) -> Vec<u32> {
     let procs = processes();
     let exe: HashMap<u32, &str> = procs.iter().map(|p| (p.pid, p.exe.as_str())).collect();
     let me = std::process::id();
+    let voice: HashSet<u32> = procs.iter().filter(|p| matches(&p.exe, exclude)).map(|p| p.pid).collect();
+    // A árvore de um processo inclui os filhos: um pai de app de voz (ex.: um
+    // launcher) traria a call junto, então fica de fora.
     let chosen: HashSet<u32> = sessions()
         .unwrap_or_default()
         .into_iter()
         .map(|(pid, _)| pid)
         .filter(|pid| *pid != me && exe.get(pid).is_some_and(|e| !matches(e, exclude)))
+        .filter(|pid| !has_descendant(*pid, &procs, &voice))
         .collect();
     roots(&procs, &chosen)
 }
 
+/// Raízes dos processos que importam: os apps escolhidos ou os apps de voz.
+fn wanted_roots(procs: &[Proc], include: bool, patterns: &[String]) -> Vec<u32> {
+    let matched: HashSet<u32> = procs
+        .iter()
+        .filter(|p| if include { is_app(&p.exe, patterns) } else { matches(&p.exe, patterns) })
+        .map(|p| p.pid)
+        .collect();
+    let mut r = roots(procs, &matched);
+    r.sort_unstable();
+    r
+}
+
+/// Muda quando um app escolhido ou de voz abre, fecha ou reinicia.
+pub fn fingerprint(include: bool, patterns: &[String]) -> Vec<u32> {
+    wanted_roots(&processes(), include, patterns)
+}
+
 pub fn start(include: bool, patterns: &[String], sink: Sink) -> Result<Box<dyn FnOnce() + Send>> {
     let procs = processes();
-    let matched: HashSet<u32> = procs.iter().filter(|p| matches(&p.exe, patterns)).map(|p| p.pid).collect();
-    let matched_roots = roots(&procs, &matched);
+    let matched_roots = wanted_roots(&procs, include, patterns);
 
     if include {
         if matched_roots.is_empty() {

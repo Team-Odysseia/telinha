@@ -15,12 +15,17 @@ on:
       - ".github/workflows/release-windows.yml"
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
   group: release-windows
   cancel-in-progress: false
 
 jobs:
   release:
+    # Rodar à mão a partir de outra branch publicaria código fora da main para todo mundo.
+    if: github.ref == 'refs/heads/main'
     runs-on: windows-latest
     timeout-minutes: 60
     env:
@@ -66,7 +71,7 @@ jobs:
         shell: bash
         run: |
           dir=apps/desktop/src-tauri/target/release/bundle/nsis
-          exe=$(ls "$dir"/*-setup.exe | head -1)
+          exe=$(ls "$dir"/*_"$VERSION"_*-setup.exe)
           name=$(basename "$exe")
           mkdir -p out
           cp "$exe" "out/$name"
@@ -89,6 +94,11 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
         run: |
-          gh release create "v$VERSION" out/* -R "$RELEASES_REPO" \
-            --title "Telinha $VERSION" \
-            --notes "Commit ${GITHUB_SHA::7}. Instale pelo Telinha-setup.exe; quem já tem o app recebe sozinho."
+          if gh release view "v$VERSION" -R "$RELEASES_REPO" >/dev/null 2>&1; then
+            # Execução repetida (mesmo run_number): substitui os arquivos.
+            gh release upload "v$VERSION" out/* -R "$RELEASES_REPO" --clobber
+          else
+            gh release create "v$VERSION" out/* -R "$RELEASES_REPO" \
+              --title "Telinha $VERSION" \
+              --notes "Commit ${GITHUB_SHA::7}. Instale pelo Telinha-setup.exe; quem já tem o app recebe sozinho."
+          fi

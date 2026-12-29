@@ -45,9 +45,35 @@ static BOOL matches(NSString *bundle, NSArray<NSString *> *patterns) {
   for (NSString *p in patterns) {
     if (p.length == 0) continue;
     if ([bundle hasPrefix:p]) return YES;
+    // O Safari toca o som num processo do WebKit, não no dele.
+    if ([p hasPrefix:@"com.apple.Safari"] && [bundle hasPrefix:@"com.apple.WebKit"]) return YES;
     if ([bundle rangeOfString:p options:NSCaseInsensitiveSearch].location != NSNotFound) return YES;
   }
   return NO;
+}
+
+static NSArray<NSNumber *> *matching(const char **patterns, int count) {
+  NSMutableArray<NSString *> *pats = [NSMutableArray array];
+  for (int i = 0; i < count; i++) [pats addObject:@(patterns[i])];
+  NSMutableArray<NSNumber *> *procs = [NSMutableArray array];
+  for (NSNumber *o in audioProcesses()) {
+    NSString *b = bundleOf(o.unsignedIntValue);
+    if (b && matches(b, pats)) [procs addObject:o];
+  }
+  return procs;
+}
+
+// Processos de áudio que casam com os padrões (para saber quando refazer o tap).
+int telinha_matching(const char **patterns, int count, uint32_t *out, int max) {
+  @autoreleasepool {
+    NSArray<NSNumber *> *procs = [matching(patterns, count) sortedArrayUsingSelector:@selector(compare:)];
+    int n = 0;
+    for (NSNumber *o in procs) {
+      if (n >= max) break;
+      out[n++] = o.unsignedIntValue;
+    }
+    return n;
+  }
 }
 
 void telinha_list_apps(telinha_app_cb cb, void *ctx) {
@@ -88,6 +114,7 @@ int telinha_window_bundle(uint32_t window_id, char *out, int len) {
 typedef struct {
   AudioObjectID tap, device;
   AudioDeviceIOProcID proc;
+  void *queue; // dispatch_queue_t retido (CFBridgingRetain)
   float *scratch;
   uint32_t scratchFrames;
 } TelinhaTap;
@@ -100,13 +127,7 @@ static void fail(char *err, int len, NSString *msg, OSStatus st) {
 // include = 0: o sistema todo menos eles (tela inteira sem os apps de voz).
 void *telinha_tap_start(int include, const char **patterns, int count, telinha_audio_cb cb, void *ctx, char *err, int errlen) {
   @autoreleasepool {
-    NSMutableArray<NSString *> *pats = [NSMutableArray array];
-    for (int i = 0; i < count; i++) [pats addObject:@(patterns[i])];
-    NSMutableArray<NSNumber *> *procs = [NSMutableArray array];
-    for (NSNumber *o in audioProcesses()) {
-      NSString *b = bundleOf(o.unsignedIntValue);
-      if (b && matches(b, pats)) [procs addObject:o];
-    }
+    NSArray<NSNumber *> *procs = matching(patterns, count);
     CATapDescription *desc = include ? [[CATapDescription alloc] initStereoMixdownOfProcesses:procs]
                                      : [[CATapDescription alloc] initStereoGlobalTapButExcludeProcesses:procs];
     desc.name = @"Telinha";
@@ -145,6 +166,7 @@ void *telinha_tap_start(int include, const char **patterns, int count, telinha_a
     t->scratch = calloc(t->scratchFrames * 2, sizeof(float));
     TelinhaTap *tt = t;
     dispatch_queue_t q = dispatch_queue_create("telinha.audio", DISPATCH_QUEUE_SERIAL);
+    t->queue = (void *)CFBridgingRetain(q);
     st = AudioDeviceCreateIOProcIDWithBlock(&t->proc, t->device, q,
       ^(const AudioTimeStamp *now, const AudioBufferList *in, const AudioTimeStamp *it, AudioBufferList *out, const AudioTimeStamp *ot) {
         if (in->mNumberBuffers == 0) return;
@@ -171,6 +193,7 @@ void *telinha_tap_start(int include, const char **patterns, int count, telinha_a
       if (t->proc) AudioDeviceDestroyIOProcID(t->device, t->proc);
       AudioHardwareDestroyAggregateDevice(t->device);
       AudioHardwareDestroyProcessTap(t->tap);
+      CFBridgingRelease(t->queue);
       free(t->scratch);
       free(t);
       return NULL;
@@ -184,6 +207,9 @@ void telinha_tap_stop(void *handle) {
   if (!t) return;
   AudioDeviceStop(t->device, t->proc);
   AudioDeviceDestroyIOProcID(t->device, t->proc);
+  // Espera algum bloco ainda em andamento antes de liberar a memória e o contexto.
+  dispatch_queue_t q = (__bridge_transfer dispatch_queue_t)t->queue;
+  dispatch_sync(q, ^{});
   AudioHardwareDestroyAggregateDevice(t->device);
   AudioHardwareDestroyProcessTap(t->tap);
   free(t->scratch);

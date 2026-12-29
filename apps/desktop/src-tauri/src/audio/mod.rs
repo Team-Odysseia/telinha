@@ -112,12 +112,22 @@ pub struct AudioCapture {
 
 impl AudioCapture {
     pub fn stop(&mut self) {
-        if let Some(f) = self.stop_platform.take() {
-            f();
-        }
-        self.stop.store(true, Ordering::SeqCst);
-        if let Some(w) = self.worker.take() {
-            let _ = w.join();
+        let (platform, stop, worker) = (self.stop_platform.take(), self.stop.clone(), self.worker.take());
+        let run = move || {
+            if let Some(f) = platform {
+                f();
+            }
+            stop.store(true, Ordering::SeqCst);
+            if let Some(w) = worker {
+                let _ = w.join();
+            }
+        };
+        // Parar espera threads: dentro do tokio, faz isso fora das threads dele.
+        match tokio::runtime::Handle::try_current() {
+            Ok(h) => {
+                h.spawn_blocking(run);
+            }
+            Err(_) => run(),
         }
     }
 }
@@ -140,7 +150,11 @@ pub fn start(plan: &Plan, source: NativeAudioSource) -> Result<Option<AudioCaptu
     let worker = std::thread::Builder::new().name("telinha-audio".into()).spawn(move || {
         let mut conv = Converter::default();
         while !flag.load(Ordering::SeqCst) {
-            let Ok((data, ch, rate)) = rx.recv_timeout(Duration::from_millis(200)) else { continue };
+            let (data, ch, rate) = match rx.recv_timeout(Duration::from_millis(200)) {
+                Ok(m) => m,
+                Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(mpsc::RecvTimeoutError::Disconnected) => break, // a captura acabou ou não começou
+            };
             conv.push(&data, ch, rate, |block| {
                 let frame = AudioFrame {
                     data: Cow::Borrowed(block),
@@ -158,13 +172,62 @@ pub fn start(plan: &Plan, source: NativeAudioSource) -> Result<Option<AudioCaptu
         // Fila cheia (envio atrasado): descarta em vez de travar a captura.
         let _ = tx.try_send((data.to_vec(), ch, rate));
     });
-    let stop_platform: Box<dyn FnOnce() + Send> = match plan {
+    let started = match plan {
         Plan::None => unreachable!(),
-        Plan::Tone => tone(sink),
-        Plan::SystemExcept(p) => platform::start(false, p, sink)?,
-        Plan::Apps(p) => platform::start(true, p, sink)?,
+        Plan::Tone => Ok(tone(sink)),
+        Plan::SystemExcept(p) => supervised(false, p.clone(), sink),
+        Plan::Apps(p) => supervised(true, p.clone(), sink),
     };
-    Ok(Some(AudioCapture { stop_platform: Some(stop_platform), stop, worker: Some(worker) }))
+    match started {
+        Ok(stop_platform) => Ok(Some(AudioCapture { stop_platform: Some(stop_platform), stop, worker: Some(worker) })),
+        Err(e) => {
+            stop.store(true, Ordering::SeqCst);
+            let _ = worker.join();
+            Err(e)
+        }
+    }
+}
+
+/// Captura do SO refeita quando muda o conjunto de processos que importam
+/// (um app de voz abriu ou reiniciou, o app escolhido começou a tocar).
+fn supervised(include: bool, patterns: Vec<String>, sink: Sink) -> Result<Box<dyn FnOnce() + Send>> {
+    let mut current = platform::start(include, &patterns, sink.clone())?;
+    let mut seen = platform::fingerprint(include, &patterns);
+    let stop = Arc::new(AtomicBool::new(false));
+    let flag = stop.clone();
+    let t = std::thread::Builder::new().name("telinha-audio-watch".into()).spawn(move || {
+        let mut slept = Duration::ZERO;
+        loop {
+            std::thread::sleep(Duration::from_millis(250));
+            if flag.load(Ordering::SeqCst) {
+                break;
+            }
+            slept += Duration::from_millis(250);
+            if slept < Duration::from_secs(3) {
+                continue;
+            }
+            slept = Duration::ZERO;
+            let now = platform::fingerprint(include, &patterns);
+            if now == seen {
+                continue;
+            }
+            log::info!("áudio: processos mudaram, refazendo a captura");
+            seen = now;
+            current();
+            current = match platform::start(include, &patterns, sink.clone()) {
+                Ok(c) => c,
+                Err(e) => {
+                    log::warn!("áudio: {e}");
+                    Box::new(|| {})
+                }
+            };
+        }
+        current();
+    })?;
+    Ok(Box::new(move || {
+        stop.store(true, Ordering::SeqCst);
+        let _ = t.join();
+    }))
 }
 
 /// Tom de 440 Hz em tempo real (fonte "synthetic" dos testes).

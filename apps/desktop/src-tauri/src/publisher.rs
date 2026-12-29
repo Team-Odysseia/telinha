@@ -43,6 +43,16 @@ fn opus_stereo(sdp: &str) -> String {
     });
     let Some(pt) = pt else { return sdp.to_string() };
     let prefix = format!("a=fmtp:{pt} ");
+    let want = "stereo=1;sprop-stereo=1;maxaveragebitrate=128000";
+    if !sdp.contains(&prefix) {
+        // Sem fmtp do Opus: cria um logo depois do rtpmap.
+        let rtpmap = format!("a=rtpmap:{pt} ");
+        return sdp
+            .split("\r\n")
+            .flat_map(|l| if l.starts_with(&rtpmap) { vec![l.to_string(), format!("{prefix}{want}")] } else { vec![l.to_string()] })
+            .collect::<Vec<_>>()
+            .join("\r\n");
+    }
     let mut out: Vec<String> = Vec::new();
     for l in sdp.split("\r\n") {
         if let Some(params) = l.strip_prefix(&prefix) {
@@ -216,5 +226,7 @@ mod tests {
         assert!(out.contains("a=fmtp:111 minptime=10;useinbandfec=1;stereo=1;sprop-stereo=1;maxaveragebitrate=128000\r\n"), "{out}");
         assert!(out.contains("a=rtpmap:96 VP8/90000"));
         assert_eq!(opus_stereo("v=0\r\n"), "v=0\r\n");
+        let sem_fmtp = opus_stereo("v=0\r\na=rtpmap:111 opus/48000/2\r\n");
+        assert_eq!(sem_fmtp, "v=0\r\na=rtpmap:111 opus/48000/2\r\na=fmtp:111 stereo=1;sprop-stereo=1;maxaveragebitrate=128000\r\n");
     }
 }

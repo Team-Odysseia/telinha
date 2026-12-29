@@ -1,7 +1,14 @@
-import { expect, type Browser, type Page } from "@playwright/test";
+import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
+
+// Contextos abertos pelos testes; fechar no fim evita acumular abas (e carga) no navegador compartilhado.
+const open: BrowserContext[] = [];
+test.afterEach(async () => {
+  await Promise.all(open.splice(0).map((c) => c.close().catch(() => {})));
+});
 
 export async function person(browser: Browser) {
   const ctx = await browser.newContext();
+  open.push(ctx);
   return { ctx, page: await ctx.newPage() };
 }
 
