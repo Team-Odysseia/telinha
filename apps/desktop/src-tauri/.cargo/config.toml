@@ -1,0 +1,4 @@
+# O libwebrtc pré-compilado do Windows usa o CRT estático (/MT), como no
+# repositório livekit/rust-sdks; sem isso o link falha (LNK2038).
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
