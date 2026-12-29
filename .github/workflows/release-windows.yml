@@ -1,22 +1,20 @@
 name: release-windows
 
-# Merge na main que mexa no app → instalador do Windows publicado no repo público
-# Team-Odysseia/telinha-releases, com o latest.json do auto-update.
+# Merge na main que mexa no app desktop → instalador do Windows publicado nas
+# releases deste repositório (público), com o latest.json do auto-update.
 #
-# Precisa de: secrets TAURI_SIGNING_PRIVATE_KEY, TAURI_SIGNING_PRIVATE_KEY_PASSWORD
-# e RELEASES_TOKEN (token fine-grained com Contents: read and write só no
-# telinha-releases); variável TELINHA_API_URL.
+# Precisa de: secrets TAURI_SIGNING_PRIVATE_KEY e TAURI_SIGNING_PRIVATE_KEY_PASSWORD;
+# variável TELINHA_API_URL. A publicação usa o GITHUB_TOKEN do próprio workflow.
 on:
   push:
     branches: [main]
     paths:
       - "apps/desktop/**"
-      - "packages/**"
       - ".github/workflows/release-windows.yml"
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write # criar a release e a tag neste repositório
 
 concurrency:
   group: release-windows
@@ -31,7 +29,7 @@ jobs:
     env:
       TELINHA_API_URL: ${{ vars.TELINHA_API_URL }}
       VERSION: 0.1.${{ github.run_number }}
-      RELEASES_REPO: Team-Odysseia/telinha-releases
+      RELEASES_REPO: ${{ github.repository }}
     steps:
       - uses: actions/checkout@v7
 
@@ -92,13 +90,13 @@ jobs:
       - name: publicar
         shell: bash
         env:
-          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           if gh release view "v$VERSION" -R "$RELEASES_REPO" >/dev/null 2>&1; then
             # Execução repetida (mesmo run_number): substitui os arquivos.
             gh release upload "v$VERSION" out/* -R "$RELEASES_REPO" --clobber
           else
-            gh release create "v$VERSION" out/* -R "$RELEASES_REPO" \
+            gh release create "v$VERSION" out/* -R "$RELEASES_REPO" --target "$GITHUB_SHA" --latest \
               --title "Telinha $VERSION" \
               --notes "Commit ${GITHUB_SHA::7}. Instale pelo Telinha-setup.exe; quem já tem o app recebe sozinho."
           fi

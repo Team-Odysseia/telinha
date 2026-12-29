@@ -61,18 +61,19 @@ Discord**.
 - **Testes no Windows (decisão do usuário: sem VM):** o CI compila e um amigo testa o instalador contra o
   backend **de produção**. Por isso o deploy vem antes do app de Windows.
 - **Domínio:** `odysseia.dev`. Site em `telinha.odysseia.dev`, API em `api.telinha.odysseia.dev`.
-- **CI (GitHub Actions, repo privado, plano Free ≈ 2.000 min/mês; o Windows conta 2×):**
-  - `release-windows.yml`: roda em push na `main` que mexa em `apps/desktop/**` ou `packages/**`
+- **CI (GitHub Actions; repositório público, sem custo nos runners padrão):**
+  - `release-windows.yml`: roda em push na `main` que mexa em `apps/desktop/**`
     **[decisão do Claude]**. Compila no `windows-latest` com a versão `0.1.<github.run_number>` aplicada no
     `tauri.conf.json` **[decisão do Claude]** e o endereço da API vindo da variável de repositório
     `TELINHA_API_URL`. Assina os artefatos do updater com a chave do Tauri (secret) e publica a release, com o
-    `latest.json`, no repo **público** `Team-Odysseia/telinha-releases` (token fine-grained guardado como
-    secret). O código continua privado.
+    `latest.json`, nas releases do próprio repositório, com o `GITHUB_TOKEN`. **Atualizado em 2026-12-28:** o
+    repositório `Team-Odysseia/telinha` passou a ser público (decisão do usuário), o que libera os downloads e deixa
+    os minutos de Actions sem custo nos runners padrão; o repo separado `telinha-releases` deixou de existir no plano.
   - `check-windows.yml`: **manual** (`workflow_dispatch`) em qualquer branch. Gera o instalador como artefato,
     para testar a partir da `dev` sem gastar minutos a cada push. **[decisão do Claude]**
   - CI do servidor (`ci/server.yml`) e do site (vitest + build), em push e PR.
 - **Auto-update:** `tauri-plugin-updater` com o endpoint
-  `https://github.com/Team-Odysseia/telinha-releases/releases/latest/download/latest.json`. Checa ao abrir e a
+  `https://github.com/Team-Odysseia/telinha/releases/latest/download/latest.json`. Checa ao abrir e a
   cada 6 h, e instala ao sair. No Mac o plugin fica inerte, porque o `latest.json` não tem entrada `darwin`.
 - **Página `/baixar`** no site, com o link do instalador mais recente e o passo do SmartScreen.
   `VITE_APP_DOWNLOAD_URL` aponta para ela.

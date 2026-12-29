@@ -1,6 +1,6 @@
-/** Instalador mais recente do Windows (repo público de releases; o CI publica a cada merge na main). */
+/** Instalador mais recente do Windows (releases do repositório; o CI publica a cada merge na main que mexa no app). */
 export const WINDOWS_INSTALLER_URL =
-  "https://github.com/Team-Odysseia/telinha-releases/releases/latest/download/Telinha-setup.exe";
+  "https://github.com/Team-Odysseia/telinha/releases/latest/download/Telinha-setup.exe";
 
 export type DesktopOS = "windows" | "mac" | "other";
 

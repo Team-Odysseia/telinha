@@ -36,7 +36,7 @@
     "updater": {
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEFCQThCRjg3MTBCOEJEMkQKUldRdHZiZ1FoNytvcTRvYUNZUGpDWU9TWDBYUkJJVkQ0YnJ5RXZLdmF1eGNUOG95VGNRMGZJN0sK",
       "endpoints": [
-        "https://github.com/Team-Odysseia/telinha-releases/releases/latest/download/latest.json"
+        "https://github.com/Team-Odysseia/telinha/releases/latest/download/latest.json"
       ],
       "windows": {
         "installMode": "passive"
