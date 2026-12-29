@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Result, anyhow};
 use libwebrtc::desktop_capturer::{DesktopCaptureSourceType, DesktopCapturer, DesktopCapturerOptions};
 use libwebrtc::native::yuv_helper;
-use libwebrtc::video_frame::{I420Buffer, VideoFrame, VideoRotation};
+use libwebrtc::video_frame::{I420Buffer, VideoBuffer, VideoFrame, VideoRotation};
 use libwebrtc::video_source::native::NativeVideoSource;
 use serde::Serialize;
 
@@ -20,6 +20,8 @@ const FRAME: Duration = Duration::from_millis(33);
 /// Intervalo entre os quadros reduzidos guardados quando ninguém olha a prévia
 /// ao vivo (só a foto da sala usa).
 const PREVIEW_EVERY: Duration = Duration::from_secs(1);
+/// Intervalo com a prévia ao vivo na tela (~15 fps; a janela do app não precisa de mais).
+const LIVE_PREVIEW_EVERY: Duration = Duration::from_millis(66);
 
 /// O que a captura divide com o publicador.
 #[derive(Default)]
@@ -28,7 +30,7 @@ pub struct Shared {
     pub preview: Mutex<Option<Arc<PreviewFrame>>>,
     /// Conta os quadros guardados em `preview` (para saber se há um novo).
     pub preview_seq: AtomicU64,
-    /// A janela do app está mostrando a prévia ao vivo: guarda todo quadro.
+    /// A janela do app está mostrando a prévia ao vivo: guarda ~15 quadros por segundo.
     pub live: AtomicBool,
     /// Quadros que a captura deixou de pegar porque atrasou mais de 33 ms.
     pub late_frames: AtomicU64,
@@ -61,7 +63,7 @@ impl Shared {
         self.frames.fetch_add(1, Ordering::Relaxed);
     }
 
-    /// Hora de guardar outro quadro da prévia? Ao vivo, todo quadro; senão um por segundo.
+    /// Hora de guardar outro quadro da prévia? Ao vivo, ~15 por segundo; senão um por segundo.
     fn preview_due(&self, last: &mut Option<Instant>) -> bool {
         preview_due(last, self.live.load(Ordering::Relaxed))
     }
@@ -69,7 +71,8 @@ impl Shared {
 
 fn preview_due(last: &mut Option<Instant>, live: bool) -> bool {
     let now = Instant::now();
-    if !live && last.is_some_and(|t| now.duration_since(t) < PREVIEW_EVERY) {
+    let every = if live { LIVE_PREVIEW_EVERY } else { PREVIEW_EVERY };
+    if last.is_some_and(|t| now.duration_since(t) < every) {
         return false;
     }
     *last = Some(now);
@@ -112,6 +115,40 @@ pub fn fit_720(w: i32, h: i32) -> (i32, i32) {
     let tw = ((w as f64 * s).round() as i32 & !1).max(2);
     let th = ((h as f64 * s).round() as i32 & !1).max(2);
     (tw, th)
+}
+
+/// Quadro BGRA da captura → I420 no tamanho do envio (cabe em 720p).
+pub fn to_i420(data: &[u8], stride: u32, fw: i32, fh: i32) -> I420Buffer {
+    let mut full = I420Buffer::new(fw as u32, fh as u32);
+    let (sy, su, sv) = full.strides();
+    let (y, u, v) = full.data_mut();
+    yuv_helper::argb_to_i420(data, stride, y, sy, u, su, v, sv, fw, fh);
+    let (tw, th) = fit_720(fw, fh);
+    if (tw, th) == (fw, fh) { full } else { full.scale(tw, th) }
+}
+
+/// Prévia reduzida (~640 px) a partir do quadro I420 que vai para o vídeo. Reduz
+/// e converte para RGB com o libyuv (SIMD): ~1 ms em vez de ~17 ms tirando médias em RGB.
+fn preview_of(buf: &mut I420Buffer) -> PreviewFrame {
+    let (w, h) = (buf.width() as usize, buf.height() as usize);
+    let tw = preview::LOCAL_W.min(w);
+    let small;
+    let src = if tw < w {
+        let th = ((h * tw + w / 2) / w).max(1);
+        small = buf.scale(tw as i32, th as i32);
+        &small
+    } else {
+        &*buf
+    };
+    let (pw, ph) = (src.width() as usize, src.height() as usize);
+    let (sy, su, sv) = src.strides();
+    let (y, u, v) = src.data();
+    // "ABGR" do libyuv = R,G,B,A na memória; o "ARGB→RGB24" copia os três primeiros bytes.
+    let mut rgba = vec![0u8; pw * ph * 4];
+    yuv_helper::i420_to_abgr(y, sy, u, su, v, sv, &mut rgba, (pw * 4) as u32, pw as i32, ph as i32);
+    let mut rgb = vec![0u8; pw * ph * 3];
+    yuv_helper::argb_to_rgb24(&rgba, (pw * 4) as u32, &mut rgb, (pw * 3) as u32, pw as i32, ph as i32);
+    PreviewFrame { width: pw, height: ph, rgb }
 }
 
 pub fn test_sources() -> bool {
@@ -204,15 +241,11 @@ pub fn start(source_id: &str, video: NativeVideoSource, shared: Arc<Shared>) -> 
                     if fw < 2 || fh < 2 {
                         return;
                     }
+                    let mut buf = to_i420(f.data(), f.stride(), fw, fh);
                     if sh.preview_due(&mut last_preview) {
-                        sh.put_preview(preview::downscale_bgra(f.data(), f.stride() as usize, fw as usize, fh as usize, preview::LOCAL_W));
+                        sh.put_preview(preview_of(&mut buf));
                     }
-                    let mut full = I420Buffer::new(fw as u32, fh as u32);
-                    let (sy, su, sv) = full.strides();
-                    let (y, u, v) = full.data_mut();
-                    yuv_helper::argb_to_i420(f.data(), f.stride(), y, sy, u, su, v, sv, fw, fh);
-                    let (tw, th) = fit_720(fw, fh);
-                    let mut frame = VideoFrame::new(VideoRotation::VideoRotation0, if (tw, th) == (fw, fh) { full } else { full.scale(tw, th) });
+                    let mut frame = VideoFrame::new(VideoRotation::VideoRotation0, buf);
                     frame.timestamp_us = now_us();
                     sh.count_frame(t0);
                     video.capture_frame(&frame);
@@ -258,9 +291,7 @@ fn synthetic(video: NativeVideoSource, stop: Arc<AtomicBool>, shared: &Shared) {
         u.fill(((t * 2) % 256) as u8);
         v.fill(128);
         if shared.preview_due(&mut last_preview) {
-            let (sy, su, sv) = buf.strides();
-            let (y, u, v) = buf.data();
-            shared.put_preview(preview::downscale_i420(y, sy as usize, u, su as usize, v, sv as usize, w as usize, h as usize, preview::LOCAL_W));
+            shared.put_preview(preview_of(&mut buf));
         }
         let mut frame = VideoFrame::new(VideoRotation::VideoRotation0, buf);
         frame.timestamp_us = now_us();
@@ -284,15 +315,74 @@ mod tests {
     }
 
     #[test]
-    fn previa_uma_por_segundo_ou_todo_quadro_ao_vivo() {
+    fn previa_uma_por_segundo_ou_15_por_segundo_ao_vivo() {
         let mut last = None;
         assert!(preview_due(&mut last, false));
         assert!(!preview_due(&mut last, false));
         last = Some(Instant::now() - Duration::from_millis(1100));
         assert!(preview_due(&mut last, false));
-        // Com a janela mostrando a prévia ao vivo, todo quadro é guardado.
+        // Com a janela mostrando a prévia ao vivo, ~15 por segundo (não todo quadro:
+        // reduzir custa CPU na thread da captura).
+        last = None;
         assert!(preview_due(&mut last, true));
+        assert!(!preview_due(&mut last, true));
+        last = Some(Instant::now() - Duration::from_millis(70));
         assert!(preview_due(&mut last, true));
+    }
+
+    /// Quadro BGRA de uma cor só.
+    fn bgra(w: usize, h: usize, px: [u8; 4]) -> Vec<u8> {
+        px.iter().copied().cycle().take(w * h * 4).collect()
+    }
+
+    #[test]
+    fn converte_bgra_no_tamanho_do_envio() {
+        // Vermelho puro: Y ≈ 82, U ≈ 90, V ≈ 240 (BT.601, faixa limitada).
+        for (w, h, tw, th) in [(1920, 1080, 1280, 720), (3840, 2160, 1280, 720), (800, 600, 800, 600), (2560, 1600, 1152, 720)] {
+            let data = bgra(w, h, [0, 0, 255, 255]);
+            let buf = to_i420(&data, (w * 4) as u32, w as i32, h as i32);
+            assert_eq!((buf.width(), buf.height()), (tw, th), "{w}x{h}");
+            let (y, u, v) = buf.data();
+            for (plane, want) in [(y, 82i32), (u, 90), (v, 240)] {
+                let px = plane[plane.len() / 2] as i32;
+                assert!((px - want).abs() <= 3, "{w}x{h}: esperava ~{want}, veio {px}");
+            }
+        }
+    }
+
+    #[test]
+    fn previa_sai_do_quadro_ja_reduzido() {
+        let data = bgra(3840, 2160, [0, 0, 255, 255]);
+        let mut buf = to_i420(&data, 3840 * 4, 3840, 2160);
+        let p = preview_of(&mut buf);
+        assert_eq!((p.width, p.height), (preview::LOCAL_W, preview::LOCAL_W * 9 / 16));
+        let mid = (p.height / 2 * p.width + p.width / 2) * 3;
+        let [r, g, b] = [p.rgb[mid] as i32, p.rgb[mid + 1] as i32, p.rgb[mid + 2] as i32];
+        assert!(r > 240 && g < 15 && b < 15, "esperava vermelho, veio {r},{g},{b}");
+    }
+
+    #[test]
+    fn previa_mantem_o_desenho() {
+        // Metade esquerda vermelha, direita azul; de 720p e de uma janela pequena.
+        for (w, h) in [(1280usize, 720usize), (400, 300)] {
+            let mut data = Vec::with_capacity(w * h * 4);
+            for _ in 0..h {
+                for x in 0..w {
+                    data.extend(if x < w / 2 { [0, 0, 255, 255] } else { [255, 0, 0, 255] });
+                }
+            }
+            let mut buf = to_i420(&data, (w * 4) as u32, w as i32, h as i32);
+            let p = preview_of(&mut buf);
+            assert_eq!(p.width, w.min(preview::LOCAL_W));
+            let row = p.height / 2 * p.width;
+            let at = |x: usize| {
+                let i = (row + x) * 3;
+                [p.rgb[i], p.rgb[i + 1], p.rgb[i + 2]]
+            };
+            let (l, r) = (at(p.width / 4), at(p.width * 3 / 4));
+            assert!(l[0] > 230 && l[2] < 25, "{w}x{h} esquerda {l:?}");
+            assert!(r[2] > 230 && r[0] < 25, "{w}x{h} direita {r:?}");
+        }
     }
 
     #[test]
@@ -334,5 +424,38 @@ mod tests {
         let stopped = shared.preview_seq.load(Ordering::SeqCst);
         std::thread::sleep(Duration::from_millis(150));
         assert_eq!(shared.preview_seq.load(Ordering::SeqCst), stopped, "parou mas seguiu capturando");
+    }
+}
+
+#[cfg(test)]
+mod bench {
+    use super::*;
+    fn avg(n: u32, mut f: impl FnMut()) -> f64 {
+        f();
+        let t = Instant::now();
+        for _ in 0..n {
+            f();
+        }
+        t.elapsed().as_secs_f64() * 1000.0 / n as f64
+    }
+    #[test]
+    #[ignore]
+    fn mede_to_i420() {
+        for (w, h) in [(1920usize, 1080usize), (2560, 1440), (3840, 2160)] {
+            let data = vec![90u8; w * h * 4];
+            let (wi, hi) = (w as i32, h as i32);
+            let alloc = avg(20, || { let _ = I420Buffer::new(w as u32, h as u32); });
+            let mut full = I420Buffer::new(w as u32, h as u32);
+            let conv = avg(20, || {
+                let (sy, su, sv) = full.strides();
+                let (y, u, v) = full.data_mut();
+                yuv_helper::argb_to_i420(&data, (w * 4) as u32, y, sy, u, su, v, sv, wi, hi);
+            });
+            let (tw, th) = fit_720(wi, hi);
+            let scale = avg(20, || { let _ = full.scale(tw, th); });
+            let mut b = full.scale(tw, th);
+            let prev = avg(20, || { let _ = preview_of(&mut b); });
+            eprintln!("{w}x{h}: alloc {alloc:.2} ms, argb_to_i420 {conv:.2} ms, scale {scale:.2} ms, preview {prev:.2} ms");
+        }
     }
 }

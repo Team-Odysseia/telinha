@@ -371,8 +371,8 @@ fn spawn_monitor(app: AppHandle, link: Arc<Link>, pc: PeerConnection, shared: Ar
     })
 }
 
-/// Intervalo mínimo entre os quadros da prévia ao vivo (~30 fps).
-const LIVE_FRAME: Duration = Duration::from_millis(33);
+/// Intervalo mínimo entre os quadros da prévia ao vivo (~15 fps; é só a janela do app).
+const LIVE_FRAME: Duration = Duration::from_millis(66);
 
 /// Prévia em tempo real para a janela do app: enquanto houver um canal
 /// (`LiveSink`), a captura guarda todo quadro e cada quadro novo vai em JPEG cru.
