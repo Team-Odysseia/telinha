@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
@@ -35,6 +35,8 @@ const sources = ref<Source[]>([]);
 const loadingSources = ref(false);
 const selected = ref<string | null>(null);
 const highlight = ref(false);
+const pairConfirm = ref<string | null>(null);
+const confirmUnpair = ref(false);
 const unlisten: UnlistenFn[] = [];
 
 const screens = computed(() => sources.value.filter((s) => s.kind === "screen"));
@@ -77,9 +79,25 @@ async function start() {
 }
 
 const stop = () => invoke("stop_stream");
-function unpair() {
-  if (confirm("Desparear este app? Para transmitir de novo, gere um código novo no site.")) invoke("unpair");
+
+// O window.confirm não é confiável no WKWebView: confirmações ficam na própria tela.
+async function unpair() {
+  confirmUnpair.value = false;
+  await invoke("unpair");
 }
+
+async function answerPair(accept: boolean) {
+  pairConfirm.value = null;
+  await invoke("confirm_pair", { accept });
+}
+
+// Logo depois do primeiro pareamento (ou de reconectar) a lista de fontes pode ter saído vazia.
+watch(
+  () => !!state.value?.paired && !!state.value?.connected,
+  (ready) => {
+    if (ready) loadSources();
+  },
+);
 
 onMounted(async () => {
   state.value = await invoke<UiState>("get_state");
@@ -90,6 +108,8 @@ onMounted(async () => {
       loadSources();
     }),
   );
+  unlisten.push(await listen<string>("pair-confirm", (e) => (pairConfirm.value = e.payload)));
+  pairConfirm.value = (await invoke<string | null>("pending_pair")) ?? pairConfirm.value;
   if (state.value.paired) loadSources();
 });
 onBeforeUnmount(() => unlisten.forEach((u) => u()));
@@ -108,6 +128,19 @@ onBeforeUnmount(() => unlisten.forEach((u) => u()));
         {{ state.connected ? "Conectado" : "Conectando…" }}
       </span>
     </header>
+
+    <!-- Link de pareamento vindo de um site: só troca se a pessoa confirmar -->
+    <section v-if="pairConfirm" class="flex flex-col gap-3 rounded-xl border border-accent bg-panel p-4" data-testid="pair-confirm">
+      <p class="font-semibold">Trocar o pareamento para outro navegador?</p>
+      <p class="text-sm text-muted">
+        Um link pediu para parear este app com o código <span class="font-mono text-text">{{ pairConfirm }}</span>.
+        Só aceite se foi você que clicou em "Abrir no app".
+      </p>
+      <div class="flex gap-2">
+        <button class="flex-1 rounded-lg bg-accent px-4 py-2 font-semibold text-bg" @click="answerPair(true)">Trocar</button>
+        <button class="flex-1 rounded-lg border border-line px-4 py-2" @click="answerPair(false)">Manter</button>
+      </div>
+    </section>
 
     <!-- Pareamento -->
     <section v-if="!state.paired" class="flex flex-1 flex-col justify-center gap-4">
@@ -205,7 +238,12 @@ onBeforeUnmount(() => unlisten.forEach((u) => u()));
 
       <footer class="flex items-center text-xs text-muted">
         <span class="truncate">{{ state.apiUrl }}</span>
-        <button class="ml-auto hover:text-danger hover:underline" @click="unpair">Desparear</button>
+        <template v-if="confirmUnpair">
+          <span class="ml-auto mr-2 text-text">Desparear este app?</span>
+          <button class="mr-2 text-danger hover:underline" @click="unpair">Sim</button>
+          <button class="hover:underline" @click="confirmUnpair = false">Não</button>
+        </template>
+        <button v-else class="ml-auto hover:text-danger hover:underline" @click="confirmUnpair = true">Desparear</button>
       </footer>
     </template>
   </main>

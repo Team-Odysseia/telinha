@@ -329,6 +329,10 @@ impl Controller {
         let _ = self.app.emit("pair-confirm", code);
     }
 
+    pub fn pending_pair(&self) -> Option<String> {
+        self.pending_pair.lock().unwrap().clone()
+    }
+
     pub fn take_pending_pair(&self) -> Option<String> {
         self.pending_pair.lock().unwrap().take()
     }

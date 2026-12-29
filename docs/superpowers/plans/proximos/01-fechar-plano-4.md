@@ -1,4 +1,6 @@
-# 01 — Fechar o Plano 4 (revisão do app)
+# 01 — Fechar o Plano 4 (revisão do app) — FEITO em 2026-12-28
+
+Tarefas abaixo concluídas (ver o ledger). Sobram só os minors deferidos no fim deste arquivo.
 
 **Plano original:** `../2026-12-21-plano-4-app-macos.md` · **Ledger:** `../2026-12-21-plano-4-ledger.md`
 
@@ -17,15 +19,15 @@ A revisão final (subagente opus) pediu correções. Estado de cada uma:
 
 ## Tarefas
 
-- [ ] **UI do app (`apps/desktop/src/App.vue`)**
+- [x] **UI do app (`apps/desktop/src/App.vue`)**
   - Ouvir `pair-confirm` (payload = código) e mostrar um aviso inline: "Trocar o pareamento para outro navegador?" com **Trocar** / **Manter** → `invoke("confirm_pair", { accept })`.
   - Trocar o `confirm()` do "Desparear" por confirmação inline (o `window.confirm` não é confiável no WKWebView do Tauri).
   - `watch(() => state.paired && state.connected)` → `loadSources()`.
-- [ ] `cargo test`, `pnpm --filter @telinha/desktop build`, `just desktop-build`.
-- [ ] `TELINHA_E2E_APP=1 TELINHA_E2E_MEDIA=1 pnpm --filter @telinha/web exec playwright test` (28 testes; ~25 MB de cota).
-- [ ] Teste manual que o E2E não cobre: F5 no navegador durante "Conectando…" (o app volta a "pronto" em < 2 s); desligar o Wi-Fi com o app transmitindo (em ~60 s o app mostra "Conectando…" e o site encerra a transmissão).
-- [ ] Ledger: registrar cada correção como `Final: fixed …`; arquivar em `../2026-12-21-plano-4-ledger.md`; apagar `.superpowers/sdd/2026-12-21-plano-4-app-macos/`.
-- [ ] Commit `fix(desktop): correções da revisão do Plano 4` e push.
+- [x] `cargo test`, `pnpm --filter @telinha/desktop build`, `just desktop-build`.
+- [x] `TELINHA_E2E_APP=1 TELINHA_E2E_MEDIA=1 pnpm --filter @telinha/web exec playwright test` (28 testes; ~25 MB de cota).
+- [x] Teste manual que o E2E não cobre: F5 no navegador durante "Conectando…" (o app volta a "pronto" em < 2 s); desligar o Wi-Fi com o app transmitindo (em ~60 s o app mostra "Conectando…" e o site encerra a transmissão).
+- [x] Ledger: registrar cada correção como `Final: fixed …`; arquivar em `../2026-12-21-plano-4-ledger.md`; apagar `.superpowers/sdd/2026-12-21-plano-4-app-macos/`.
+- [x] Commit `fix(desktop): correções da revisão do Plano 4` e push.
 
 ## Minors da revisão (deferidos, decidir se entram)
 

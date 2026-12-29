@@ -60,6 +60,12 @@ async fn confirm_pair(accept: bool, ctrl: Ctrl<'_>) -> Result<(), String> {
     }
 }
 
+/// Pedido de pareamento por link que chegou antes de a interface ouvir o evento.
+#[tauri::command]
+async fn pending_pair(ctrl: Ctrl<'_>) -> Result<Option<String>, String> {
+    Ok(ctrl.pending_pair())
+}
+
 fn pair_from_links(ctrl: &Arc<Controller>, links: impl IntoIterator<Item = String>) {
     for l in links {
         if let Some(code) = protocol::code_from_link(&l) {
@@ -121,7 +127,8 @@ pub fn run() {
     let args: Vec<String> = std::env::args().collect();
     let arg = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1).cloned());
     let pair_code = arg("--pair");
-    let autostart = arg("--autostart");
+    // Só para o E2E: fora do modo de teste, o app nunca começa a transmitir sozinho.
+    let autostart = arg("--autostart").filter(|_| capture::test_sources());
 
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
@@ -160,7 +167,7 @@ pub fn run() {
                 api.prevent_close();
             }
         })
-        .invoke_handler(tauri::generate_handler![get_state, pair, confirm_pair, unpair, list_sources, start_stream, stop_stream])
+        .invoke_handler(tauri::generate_handler![get_state, pair, confirm_pair, pending_pair, unpair, list_sources, start_stream, stop_stream])
         .build(tauri::generate_context!())
         .expect("erro ao iniciar o Telinha");
     app.run(|app, ev| {
