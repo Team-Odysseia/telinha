@@ -34,10 +34,12 @@ type lobbyAPI struct {
 }
 
 type createLobbyRequest struct {
-	Name        string  `json:"name"`
-	Password    *string `json:"password"`
-	Nickname    string  `json:"nickname"`
-	DeviceToken string  `json:"deviceToken"`
+	Name     string  `json:"name"`
+	Password *string `json:"password"`
+	// SharePolicy: "everyone" (padrão, lista de bloqueio) ou "permitted" (lista de liberação).
+	SharePolicy string `json:"sharePolicy,omitempty"`
+	Nickname    string `json:"nickname"`
+	DeviceToken string `json:"deviceToken"`
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -66,11 +68,15 @@ func (a *lobbyAPI) create(w http.ResponseWriter, r *http.Request) {
 	name, err1 := lobby.NormalizeName(req.Name)
 	nick, err2 := lobby.NormalizeNickname(req.Nickname)
 	raw, err3 := identity.ParseToken(req.DeviceToken)
+	var policyErr error
+	if req.SharePolicy != "" && req.SharePolicy != lobby.PolicyEveryone && req.SharePolicy != lobby.PolicyPermitted {
+		policyErr = errors.New("share policy")
+	}
 	var pwErr error
 	if req.Password != nil {
 		pwErr = lobby.ValidatePassword(*req.Password)
 	}
-	if err := errors.Join(err1, err2, err3, pwErr); err != nil {
+	if err := errors.Join(err1, err2, err3, pwErr, policyErr); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid_request")
 		return
 	}
@@ -109,6 +115,7 @@ func (a *lobbyAPI) create(w http.ResponseWriter, r *http.Request) {
 		PasswordHash:  hash,
 		OwnerDeviceID: deviceID,
 		MaxMembers:    a.maxMembers(),
+		SharePolicy:   req.SharePolicy,
 	})
 	if err != nil {
 		a.internal(w, err)

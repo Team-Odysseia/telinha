@@ -29,9 +29,17 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return body as T;
 }
 
-export async function createLobby(input: { name: string; nickname: string; password?: string }): Promise<string> {
+export type SharePolicy = "everyone" | "permitted";
+
+export async function createLobby(input: {
+  name: string;
+  nickname: string;
+  password?: string;
+  sharePolicy?: SharePolicy;
+}): Promise<string> {
   const body: Record<string, string> = { name: input.name, nickname: input.nickname, deviceToken: getDeviceToken() };
   if (input.password) body.password = input.password;
+  if (input.sharePolicy) body.sharePolicy = input.sharePolicy;
   const out = await request<{ code: string }>("/api/lobbies", {
     method: "POST",
     headers: { "Content-Type": "application/json" },

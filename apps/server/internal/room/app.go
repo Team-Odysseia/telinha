@@ -37,6 +37,13 @@ func (r *Room) changedLocked(id uuid.UUID) {
 	}
 }
 
+// changedAllLocked avisa os apps de todos os membros (quem transmite mudou).
+func (r *Room) changedAllLocked() {
+	for id := range r.members {
+		r.changedLocked(id)
+	}
+}
+
 func (s *Session) handleAppRequest(ctx context.Context, env protocol.Envelope) *protocol.Error {
 	r := s.room
 	apps := r.mgr.opts.Apps
@@ -46,6 +53,7 @@ func (s *Session) handleAppRequest(ctx context.Context, env protocol.Envelope) *
 	r.mu.Lock()
 	active := r.activeLocked(s) != nil
 	canShare := r.canShare(s.id)
+	busy := r.busyLocked(s.id, false)
 	code := r.lobby.Code
 	m := r.members[s.id]
 	r.mu.Unlock()
@@ -62,6 +70,9 @@ func (s *Session) handleAppRequest(ctx context.Context, env protocol.Envelope) *
 	case protocol.TypeStreamRequest:
 		if !canShare {
 			return protocol.NewError(protocol.ErrShareForbidden, "Você não tem permissão para transmitir nesta sala.").WithRef(protocol.RefPublish)
+		}
+		if busy != nil {
+			return roomBusyErr(busy)
 		}
 		if r.mgr.budgetLocked() {
 			return errBudgetLocked.WithRef(protocol.RefPublish)
@@ -195,10 +206,14 @@ func (m *Manager) PresenceOf(id uuid.UUID) *protocol.AppLobby {
 	if mem == nil {
 		return nil
 	}
-	return &protocol.AppLobby{
+	al := &protocol.AppLobby{
 		Code: r.lobby.Code, Name: r.lobby.Name, Nickname: mem.nickname,
 		CanShare: r.canShare(id), Streaming: r.byOwner[id] != nil,
 	}
+	if other := r.busyLocked(id, true); other != nil {
+		al.BusyBy = other.nickname
+	}
+	return al
 }
 
 // NotifyAppStatus avisa as abas do dispositivo que o app conectou ou caiu.

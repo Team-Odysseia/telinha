@@ -1,6 +1,8 @@
 package room
 
 import (
+	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -232,23 +234,99 @@ func TestRevokeShareEndsStream(t *testing.T) {
 
 func TestPolicyPermittedEndsUngrantedStreams(t *testing.T) {
 	x := newTrio(t)
-	startStream(t, x.sa, false)
 	startStream(t, x.sb, false)
 	if err := handle(x.sa, protocol.TypeSetSharePolicy, protocol.SetSharePolicyRequest{Policy: lobby.PolicyPermitted}); err != nil {
 		t.Fatal(err)
 	}
-	if x.cc.Count(protocol.TypeStreamEnded) != 1 {
-		t.Fatalf("só a de b deveria acabar; stream_ended = %d", x.cc.Count(protocol.TypeStreamEnded))
-	}
 	if se := endedFor(t, x.cc); se.Reason != protocol.ReasonPermissionRevoked {
 		t.Fatalf("stream_ended = %+v", se)
 	}
-	_, nd := x.e.mustJoin(t, "SALA0001", newDev())
-	var rs protocol.RoomState
-	nd.Last(t, protocol.TypeRoomState, &rs)
-	if len(rs.Streams) != 1 || rs.Streams[0].MemberID != x.a.String() {
-		t.Fatalf("a transmissão do dono deveria sobreviver: %+v", rs.Streams)
+	// Com a sala livre, o dono transmite.
+	startStream(t, x.sa, false)
+}
+
+func TestOwnerStreamSurvivesPolicyPermitted(t *testing.T) {
+	x := newTrio(t)
+	startStream(t, x.sa, false)
+	if err := handle(x.sa, protocol.TypeSetSharePolicy, protocol.SetSharePolicyRequest{Policy: lobby.PolicyPermitted}); err != nil {
+		t.Fatal(err)
 	}
+	if x.cc.Count(protocol.TypeStreamEnded) != 0 {
+		t.Fatal("a transmissão do dono não deveria acabar")
+	}
+}
+
+func TestOnlyOneStreamPerRoom(t *testing.T) {
+	x := newTrio(t)
+	// Reservada (ainda sem stream_ready) já ocupa a sala.
+	if err := handle(x.sb, protocol.TypeStreamStart, protocol.StreamStart{Offer: "O", VideoMid: "0"}); err != nil {
+		t.Fatal(err)
+	}
+	err := handle(x.sc, protocol.TypeStreamStart, protocol.StreamStart{Offer: "O", VideoMid: "0"})
+	wantRef(t, err, protocol.ErrRoomBusy, protocol.RefPublish)
+	if !strings.Contains(err.Message, "já está transmitindo") {
+		t.Fatalf("mensagem = %q", err.Message)
+	}
+	// Nem o dono toma a vez: ele encerra e depois começa.
+	wantRef(t, handle(x.sa, protocol.TypeStreamStart, protocol.StreamStart{Offer: "O", VideoMid: "0"}), protocol.ErrRoomBusy, protocol.RefPublish)
+	if err := handle(x.sb, protocol.TypeStreamStop, struct{}{}); err != nil {
+		t.Fatal(err)
+	}
+	startStream(t, x.sc, false)
+}
+
+func TestBlockShareInEveryoneMode(t *testing.T) {
+	x := newTrio(t)
+	startStream(t, x.sb, false)
+	wantErr(t, handle(x.sc, protocol.TypeBlockShare, target(x.b)), protocol.ErrForbidden)
+	wantErr(t, handle(x.sa, protocol.TypeBlockShare, target(x.a)), protocol.ErrInvalidRequest)
+	if err := handle(x.sa, protocol.TypeBlockShare, target(x.b)); err != nil {
+		t.Fatal(err)
+	}
+	if se := endedFor(t, x.cc); se.Reason != protocol.ReasonPermissionRevoked {
+		t.Fatalf("bloquear deveria encerrar: %+v", se)
+	}
+	var mu protocol.Member
+	if !x.cc.Last(t, protocol.TypeMemberUpdated, &mu) || mu.ID != x.b.String() || mu.CanShare {
+		t.Fatalf("member_updated = %+v", mu)
+	}
+	wantRef(t, handle(x.sb, protocol.TypeStreamStart, protocol.StreamStart{Offer: "O", VideoMid: "0"}), protocol.ErrShareForbidden, protocol.RefPublish)
+	if err := handle(x.sa, protocol.TypeUnblockShare, target(x.b)); err != nil {
+		t.Fatal(err)
+	}
+	startStream(t, x.sb, false)
+}
+
+func TestShareListsSurvivePolicySwitch(t *testing.T) {
+	x := newTrio(t)
+	if err := handle(x.sa, protocol.TypeBlockShare, target(x.b)); err != nil {
+		t.Fatal(err)
+	}
+	if err := handle(x.sa, protocol.TypeSetSharePolicy, protocol.SetSharePolicyRequest{Policy: lobby.PolicyPermitted}); err != nil {
+		t.Fatal(err)
+	}
+	if err := handle(x.sa, protocol.TypeGrantShare, target(x.c)); err != nil {
+		t.Fatal(err)
+	}
+	// Liberação: só c (e o dono).
+	wantRef(t, handle(x.sb, protocol.TypeStreamStart, protocol.StreamStart{Offer: "O", VideoMid: "0"}), protocol.ErrShareForbidden, protocol.RefPublish)
+	if err := handle(x.sa, protocol.TypeSetSharePolicy, protocol.SetSharePolicyRequest{Policy: lobby.PolicyEveryone}); err != nil {
+		t.Fatal(err)
+	}
+	// De volta ao bloqueio: b continua bloqueado; c pode.
+	wantRef(t, handle(x.sb, protocol.TypeStreamStart, protocol.StreamStart{Offer: "O", VideoMid: "0"}), protocol.ErrShareForbidden, protocol.RefPublish)
+	startStream(t, x.sc, false)
+}
+
+func TestShareBlocksLoadedWithRoom(t *testing.T) {
+	e := newMediaEnv(t, true)
+	a, b := newDev(), newDev()
+	l := e.store.AddLobby("SALA0001", a, 15, "")
+	if err := e.store.BlockShare(context.Background(), l.ID, b, a); err != nil {
+		t.Fatal(err)
+	}
+	sb, _ := e.mustJoin(t, "SALA0001", b)
+	wantRef(t, handle(sb, protocol.TypeStreamStart, protocol.StreamStart{Offer: "O", VideoMid: "0"}), protocol.ErrShareForbidden, protocol.RefPublish)
 }
 
 func TestOwnerEndStream(t *testing.T) {
@@ -277,9 +355,6 @@ func TestPublishFailureReleasesReservation(t *testing.T) {
 func TestRoomStateIncludesReadyStreams(t *testing.T) {
 	x := newTrio(t)
 	startStream(t, x.sb, true)
-	if err := handle(x.sc, protocol.TypeStreamStart, protocol.StreamStart{Offer: "O", VideoMid: "0"}); err != nil {
-		t.Fatal(err)
-	}
 	_, nd := x.e.mustJoin(t, "SALA0001", newDev())
 	var rs protocol.RoomState
 	nd.Last(t, protocol.TypeRoomState, &rs)

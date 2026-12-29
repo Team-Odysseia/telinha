@@ -24,6 +24,7 @@ type FakeStore struct {
 	globalIPs   map[netip.Addr]bool
 	lobbyBans   map[uuid.UUID]map[uuid.UUID]netip.Addr
 	perms       map[uuid.UUID]map[uuid.UUID]bool
+	blocks      map[uuid.UUID]map[uuid.UUID]bool
 }
 
 func NewFakeStore() *FakeStore {
@@ -35,6 +36,7 @@ func NewFakeStore() *FakeStore {
 		globalIPs:   map[netip.Addr]bool{},
 		lobbyBans:   map[uuid.UUID]map[uuid.UUID]netip.Addr{},
 		perms:       map[uuid.UUID]map[uuid.UUID]bool{},
+		blocks:      map[uuid.UUID]map[uuid.UUID]bool{},
 	}
 }
 
@@ -134,6 +136,33 @@ func (f *FakeStore) ListSharePermissions(_ context.Context, lobbyID uuid.UUID) (
 	defer f.mu.Unlock()
 	var out []uuid.UUID
 	for id := range f.perms[lobbyID] {
+		out = append(out, id)
+	}
+	return out, nil
+}
+
+func (f *FakeStore) BlockShare(_ context.Context, lobbyID, deviceID, _ uuid.UUID) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.blocks[lobbyID] == nil {
+		f.blocks[lobbyID] = map[uuid.UUID]bool{}
+	}
+	f.blocks[lobbyID][deviceID] = true
+	return nil
+}
+
+func (f *FakeStore) UnblockShare(_ context.Context, lobbyID, deviceID uuid.UUID) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.blocks[lobbyID], deviceID)
+	return nil
+}
+
+func (f *FakeStore) ListShareBlocks(_ context.Context, lobbyID uuid.UUID) ([]uuid.UUID, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []uuid.UUID
+	for id := range f.blocks[lobbyID] {
 		out = append(out, id)
 	}
 	return out, nil

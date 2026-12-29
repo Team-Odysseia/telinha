@@ -1,4 +1,4 @@
-# 02 — Regras da sala: uma transmissão por vez e listas de bloqueio/liberação
+# 02 — Regras da sala: uma transmissão por vez e listas de bloqueio/liberação — FEITO em 2026-12-28
 
 **Spec:** `../../specs/2026-12-28-telinha-revisao-design.md` §2.1 e §2.2.
 
@@ -19,14 +19,26 @@
 
 ## Tarefas (detalhar com superpowers:writing-plans)
 
-- [ ] Backend: migração `lobby_share_blocks` (`lobby_id`, `device_id`, `blocked_by`, `created_at`) + queries sqlc;
+- [x] Backend: migração `lobby_share_blocks` (`lobby_id`, `device_id`, `blocked_by`, `created_at`) + queries sqlc;
       mensagens `block_share`/`unblock_share`; `canShare = dono || (everyone && !bloqueado) || (permitted && liberado)`;
       `Member` ganha `shareBlocked` (ou equivalente) para o site mostrar o estado.
-- [ ] Backend: `stream_start` recusa com `room_busy` quando já há transmissão de outra pessoa (inclusive pendente);
+- [x] Backend: `stream_start` recusa com `room_busy` quando já há transmissão de outra pessoa (inclusive pendente);
       o estado da sala diz quem está transmitindo, e o `app_state` também (o app mostra "Fulano está transmitindo").
-- [ ] Backend: `POST /api/lobbies` aceita o modo inicial (`sharePolicy`, padrão `everyone`).
-- [ ] Protocolo: regenerar os tipos TS (`tygo`).
-- [ ] Site: área de vídeo única (sem grade); botão "Transmitir" desativado com o motivo; menu de contexto com
+- [x] Backend: `POST /api/lobbies` aceita o modo inicial (`sharePolicy`, padrão `everyone`).
+- [x] Protocolo: regenerar os tipos TS (`tygo`).
+- [x] Site: área de vídeo única (sem grade); botão "Transmitir" desativado com o motivo; menu de contexto com
       bloquear/desbloquear ou liberar/tirar conforme o modo; escolha do modo ao criar a sala e nas configurações.
-- [ ] App: mostrar "Fulano está transmitindo" e desativar o iniciar.
-- [ ] Testes: Go (regras, `room_busy`, bloquear encerra a transmissão, troca de modo), Vitest, Playwright.
+- [x] App: mostrar "Fulano está transmitindo" e desativar o iniciar.
+- [x] Testes: Go (regras, `room_busy`, bloquear encerra a transmissão, troca de modo), Vitest, Playwright.
+
+## Verificação (2026-12-28)
+
+- `go test -race ./...` ok (novos: `TestOnlyOneStreamPerRoom`, `TestBlockShareInEveryoneMode`, `TestShareListsSurvivePolicySwitch`,
+  `TestShareBlocksLoadedWithRoom`, `TestStreamRequestRoomBusy`, `TestPresenceOfBusyBy`, `TestStoreShareBlocks`,
+  `TestStoreCreateWithPolicy`, `TestCreateLobbySharePolicy`; conferido que falham sem o recurso).
+- Vitest 91 ok; `cargo test` ok.
+- Playwright (Chrome + Firefox, com app e Cloudflare): 32 testes; a grade virou "só uma transmissão por sala"; novos
+  "dono bloqueia e desbloqueia" e "sala criada no modo lista de liberação". Um flake de Firefox (transmissão do publicador
+  caiu no meio do teste de 720p) não se repetiu em 2 rodadas seguidas.
+- Decisões: `busyBy` do app só conta transmissões prontas (a reservada já bloqueia o `stream_start`); o botão
+  "Transmitir" do site aparece mesmo sem permissão, com o motivo (resolve o minor 14 do `01`).

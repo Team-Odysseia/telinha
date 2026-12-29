@@ -21,6 +21,7 @@ type CreateParams struct {
 	PasswordHash  *string
 	OwnerDeviceID uuid.UUID
 	MaxMembers    int
+	SharePolicy   string // vazio = PolicyEveryone
 }
 
 // PgStore persiste salas, permissões e bans no Postgres.
@@ -49,6 +50,10 @@ func fromRow(r sqlc.Lobby) Lobby {
 // Create cria a sala com um código novo, tentando de novo em caso de colisão.
 func (s *PgStore) Create(ctx context.Context, p CreateParams) (Lobby, error) {
 	owner := p.OwnerDeviceID
+	policy := p.SharePolicy
+	if policy == "" {
+		policy = PolicyEveryone
+	}
 	for attempt := 0; attempt < 5; attempt++ {
 		row, err := s.q.CreateLobby(ctx, sqlc.CreateLobbyParams{
 			Code:          NewCode(),
@@ -56,6 +61,7 @@ func (s *PgStore) Create(ctx context.Context, p CreateParams) (Lobby, error) {
 			OwnerDeviceID: &owner,
 			PasswordHash:  p.PasswordHash,
 			MaxMembers:    int32(p.MaxMembers),
+			SharePolicy:   policy,
 		})
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "lobbies_code_key" {
@@ -114,6 +120,21 @@ func (s *PgStore) RevokeShare(ctx context.Context, lobbyID, deviceID uuid.UUID) 
 // ListSharePermissions lista os dispositivos com permissão de transmitir.
 func (s *PgStore) ListSharePermissions(ctx context.Context, lobbyID uuid.UUID) ([]uuid.UUID, error) {
 	return s.q.ListSharePermissions(ctx, lobbyID)
+}
+
+// BlockShare põe o dispositivo na lista de bloqueio de transmissão.
+func (s *PgStore) BlockShare(ctx context.Context, lobbyID, deviceID, blockedBy uuid.UUID) error {
+	return s.q.BlockShare(ctx, sqlc.BlockShareParams{LobbyID: lobbyID, DeviceID: deviceID, BlockedBy: blockedBy})
+}
+
+// UnblockShare tira o dispositivo da lista de bloqueio.
+func (s *PgStore) UnblockShare(ctx context.Context, lobbyID, deviceID uuid.UUID) error {
+	return s.q.UnblockShare(ctx, sqlc.UnblockShareParams{LobbyID: lobbyID, DeviceID: deviceID})
+}
+
+// ListShareBlocks lista os dispositivos bloqueados de transmitir.
+func (s *PgStore) ListShareBlocks(ctx context.Context, lobbyID uuid.UUID) ([]uuid.UUID, error) {
+	return s.q.ListShareBlocks(ctx, lobbyID)
 }
 
 func ipPtr(ip netip.Addr) *netip.Addr {

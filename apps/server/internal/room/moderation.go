@@ -25,6 +25,8 @@ var ownerOnly = map[string]bool{
 	protocol.TypeSetSharePolicy: true,
 	protocol.TypeGrantShare:     true,
 	protocol.TypeRevokeShare:    true,
+	protocol.TypeBlockShare:     true,
+	protocol.TypeUnblockShare:   true,
 	protocol.TypeSetPassword:    true,
 	protocol.TypeEndStream:      true,
 }
@@ -122,6 +124,29 @@ func (s *Session) Handle(ctx context.Context, env protocol.Envelope) *protocol.E
 				return internalErr(err)
 			}
 			delete(r.granted, tgt.id)
+		}
+		r.broadcastMember(protocol.TypeMemberUpdated, tgt, uuid.Nil)
+		r.enforceShareLocked()
+		r.changedLocked(tgt.id)
+
+	case protocol.TypeBlockShare, protocol.TypeUnblockShare:
+		tgt, perr := r.targetLocked(env.Payload)
+		if perr != nil {
+			return perr
+		}
+		if tgt.id == s.id {
+			return errInvalid
+		}
+		if env.Type == protocol.TypeBlockShare {
+			if err := r.mgr.store.BlockShare(ctx, r.lobby.ID, tgt.id, s.id); err != nil {
+				return internalErr(err)
+			}
+			r.blocked[tgt.id] = true
+		} else {
+			if err := r.mgr.store.UnblockShare(ctx, r.lobby.ID, tgt.id); err != nil {
+				return internalErr(err)
+			}
+			delete(r.blocked, tgt.id)
 		}
 		r.broadcastMember(protocol.TypeMemberUpdated, tgt, uuid.Nil)
 		r.enforceShareLocked()

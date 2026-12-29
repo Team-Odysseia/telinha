@@ -111,6 +111,25 @@ func TestCreateLobbyWithPassword(t *testing.T) {
 	}
 }
 
+func TestCreateLobbySharePolicy(t *testing.T) {
+	e := newAPIEnv(t)
+	b := validBody()
+	b["sharePolicy"] = "permitted"
+	st, out := e.create(t, b)
+	if st != http.StatusCreated {
+		t.Fatalf("status %d %v", st, out)
+	}
+	l, err := lobby.NewPgStore(e.pool).GetLiveByCode(context.Background(), out["code"].(string))
+	if err != nil || l.SharePolicy != lobby.PolicyPermitted {
+		t.Fatalf("sala = %+v, %v", l, err)
+	}
+	b = validBody()
+	b["sharePolicy"] = "ninguem"
+	if st, _ := e.create(t, b); st != 400 {
+		t.Fatalf("modo inválido: %d", st)
+	}
+}
+
 func TestCreateLobbyInvalidName400(t *testing.T) {
 	e := newAPIEnv(t)
 	b := validBody()

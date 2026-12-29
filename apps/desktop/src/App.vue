@@ -9,6 +9,7 @@ interface AppLobby {
   nickname: string;
   canShare: boolean;
   streaming: boolean;
+  busyBy?: string;
 }
 interface UiState {
   paired: boolean;
@@ -42,7 +43,12 @@ const unlisten: UnlistenFn[] = [];
 const screens = computed(() => sources.value.filter((s) => s.kind === "screen"));
 const windows = computed(() => sources.value.filter((s) => s.kind === "window"));
 const canStart = computed(
-  () => !!state.value?.connected && !!state.value.lobby?.canShare && state.value.streaming === "idle" && !!selected.value,
+  () =>
+    !!state.value?.connected &&
+    !!state.value.lobby?.canShare &&
+    !state.value.lobby.busyBy &&
+    state.value.streaming === "idle" &&
+    !!selected.value,
 );
 
 async function loadSources() {
@@ -181,6 +187,9 @@ onBeforeUnmount(() => unlisten.forEach((u) => u()));
           <p class="text-sm text-muted">como {{ state.lobby.nickname }}</p>
           <p v-if="!state.lobby.canShare" class="mt-2 text-sm text-danger">
             Você não tem permissão para transmitir nesta sala. Peça ao dono.
+          </p>
+          <p v-else-if="state.lobby.busyBy" class="mt-2 text-sm text-accent-2">
+            {{ state.lobby.busyBy }} está transmitindo. Só uma pessoa transmite por vez.
           </p>
         </template>
         <p v-else class="text-sm text-muted">

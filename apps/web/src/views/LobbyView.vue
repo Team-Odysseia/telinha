@@ -100,10 +100,11 @@ function submitJoin(v: { nickname: string; password?: string }) {
         <h1 class="truncate text-lg font-semibold">{{ store.lobby.name }}</h1>
         <span v-if="store.lobby.hasPassword" title="Sala com senha">🔒</span>
         <div class="ml-auto flex items-center gap-2">
-          <AppStreamButton v-if="store.me?.canShare && media.publishing === 'idle'" />
+          <AppStreamButton v-if="media.publishing === 'idle'" />
           <template v-if="devPublish && store.me?.canShare">
             <button
               v-if="media.publishing === 'idle'"
+              v-show="!Object.keys(media.streams).length"
               class="rounded-lg bg-accent px-3 py-1.5 text-sm font-semibold text-bg"
               @click="publishOpen = true"
             >

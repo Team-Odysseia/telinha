@@ -47,7 +47,7 @@ function removePassword() {
               :checked="store.lobby?.sharePolicy === 'everyone'"
               @change="store.setSharePolicy('everyone')"
             />
-            Todos
+            Todos, menos quem eu bloquear <span class="text-muted">(lista de bloqueio)</span>
           </label>
           <label class="flex items-center gap-2 text-sm">
             <input
@@ -57,8 +57,12 @@ function removePassword() {
               :checked="store.lobby?.sharePolicy === 'permitted'"
               @change="store.setSharePolicy('permitted')"
             />
-            Só quem eu permitir <span class="text-muted">(clique direito num membro)</span>
+            Só quem eu liberar <span class="text-muted">(lista de liberação)</span>
           </label>
+          <p class="text-xs text-muted">
+            Bloqueie ou libere pessoas com o clique direito na lista. Uma pessoa transmite por vez; você pode encerrar a transmissão
+            de qualquer um.
+          </p>
         </fieldset>
 
         <section class="flex flex-col gap-2">

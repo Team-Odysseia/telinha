@@ -57,6 +57,23 @@ func (q *Queries) AddLobbyBan(ctx context.Context, arg AddLobbyBanParams) error 
 	return err
 }
 
+const blockShare = `-- name: BlockShare :exec
+INSERT INTO lobby_share_blocks (lobby_id, device_id, blocked_by)
+VALUES ($1, $2, $3)
+ON CONFLICT DO NOTHING
+`
+
+type BlockShareParams struct {
+	LobbyID   uuid.UUID
+	DeviceID  uuid.UUID
+	BlockedBy uuid.UUID
+}
+
+func (q *Queries) BlockShare(ctx context.Context, arg BlockShareParams) error {
+	_, err := q.db.Exec(ctx, blockShare, arg.LobbyID, arg.DeviceID, arg.BlockedBy)
+	return err
+}
+
 const deleteGlobalBan = `-- name: DeleteGlobalBan :execrows
 DELETE FROM global_bans WHERE id = $1
 `
@@ -194,6 +211,30 @@ func (q *Queries) ListGlobalBans(ctx context.Context) ([]ListGlobalBansRow, erro
 	return items, nil
 }
 
+const listShareBlocks = `-- name: ListShareBlocks :many
+SELECT device_id FROM lobby_share_blocks WHERE lobby_id = $1
+`
+
+func (q *Queries) ListShareBlocks(ctx context.Context, lobbyID uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listShareBlocks, lobbyID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var device_id uuid.UUID
+		if err := rows.Scan(&device_id); err != nil {
+			return nil, err
+		}
+		items = append(items, device_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSharePermissions = `-- name: ListSharePermissions :many
 SELECT device_id FROM lobby_share_permissions WHERE lobby_id = $1
 `
@@ -229,5 +270,19 @@ type RevokeShareParams struct {
 
 func (q *Queries) RevokeShare(ctx context.Context, arg RevokeShareParams) error {
 	_, err := q.db.Exec(ctx, revokeShare, arg.LobbyID, arg.DeviceID)
+	return err
+}
+
+const unblockShare = `-- name: UnblockShare :exec
+DELETE FROM lobby_share_blocks WHERE lobby_id = $1 AND device_id = $2
+`
+
+type UnblockShareParams struct {
+	LobbyID  uuid.UUID
+	DeviceID uuid.UUID
+}
+
+func (q *Queries) UnblockShare(ctx context.Context, arg UnblockShareParams) error {
+	_, err := q.db.Exec(ctx, unblockShare, arg.LobbyID, arg.DeviceID)
 	return err
 }

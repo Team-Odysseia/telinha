@@ -1,6 +1,6 @@
 -- name: CreateLobby :one
-INSERT INTO lobbies (code, name, owner_device_id, password_hash, max_members)
-VALUES ($1, $2, $3, $4, $5)
+INSERT INTO lobbies (code, name, owner_device_id, password_hash, max_members, share_policy)
+VALUES ($1, $2, $3, $4, $5, $6)
 RETURNING *;
 
 -- name: GetLiveLobbyByCode :one
