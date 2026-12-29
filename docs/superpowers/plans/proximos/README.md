@@ -4,17 +4,19 @@ Retomar por aqui. Atualizado em 2026-12-28, depois da **revisão de escopo**
 (`../../specs/2026-12-28-telinha-revisao-design.md`): só Windows e Mac, uma transmissão por sala, listas de
 bloqueio/liberação, build automático só do Windows.
 
-## Onde estamos
+## Onde estamos (2026-12-28, fim do dia)
 
-| Parte | Estado |
+| Item | Estado |
 |---|---|
-| Backend: salas, moderação, transmissões, orçamento, admin, pareamento do app | Pronto e revisado (Planos 1, 2, 6 e 4/backend) |
-| Site: salas, assistir, painel admin, pareamento | Pronto e revisado (Planos 3a, 2, 6 e 4/site); ainda com grade de várias transmissões |
-| App macOS: parear e transmitir **vídeo** | Funciona (E2E Chrome + Firefox com a Cloudflare de verdade), mas a **revisão do Plano 4 ainda não fechou** (ver `01`) |
-| Deploy (Railway + Cloudflare Pages) | Arquivos e guia prontos (`docs/deploy.md`); falta executar (ver `03`) |
-| Regras novas da sala, Windows, distribuição, áudio | Não começados (`02`, `04` a `07`) |
+| 01 Fechar o Plano 4 | **Feito** (E2E 28/28 na época; minors deferidos no próprio arquivo) |
+| 02 Regras da sala | **Feito** (uma transmissão por sala, listas de bloqueio/liberação, site sem grade) |
+| 03 Deploy | **Preparado**: CI do servidor e do site no ar (`.github/workflows`), guia com `odysseia.dev`, variável `TELINHA_API_URL` criada. **Falta você**: Railway + Cloudflare Pages (ver `03`) |
+| 04 Windows (vídeo) | **Compila e passa nos testes no Windows** (`check-windows`, artefato `telinha-windows`). **Falta**: teste com um amigo contra produção (depende do `03`) |
+| 05 Distribuição | **Pronto no código**: updater, `release-windows.yml`, `/baixar`, chaves do updater nos secrets (cópia em `~/.tauri/`). **Falta você**: repo público `telinha-releases` + secret `RELEASES_TOKEN` |
+| 06 Áudio macOS | **Feito no código** (process taps; tom de teste chega no Chrome/Firefox). **Falta**: teste manual com a permissão "Áudio do Sistema" (`docs/testar.md` §4) |
+| 07 Áudio Windows | **Feito no código** (WASAPI; compila e passa nos testes no Windows). **Falta**: teste com um amigo (`docs/testar.md` §5) |
 
-Como testar localmente: `docs/testar.md`.
+Ledger desta rodada: `../2026-12-28-ledger.md`. Como testar: `docs/testar.md`.
 
 ## Ordem
 
@@ -28,14 +30,14 @@ Como testar localmente: `docs/testar.md`.
 
 Pendências menores e o que saiu do escopo: [`backlog.md`](backlog.md).
 
-## Decisões que esperam o usuário
+## O que espera o usuário
 
-- **`DEV_BROWSER_PUBLISH` em produção?** Deixar o "Transmitir (teste)" pelo navegador ligado até o app do
-  Windows sair. Padrão: desligado. (Pergunta feita, sem resposta.)
-- **Permissão `workflow` no gh** (`gh auth refresh -h github.com -s workflow`) para ligar o CI. Necessária a
-  partir do `03`.
-- **Item 4:** um amigo com Windows para testar.
-- **Item 5:** criar o repo público `Team-Odysseia/telinha-releases` e um token fine-grained com escrita nele.
+- **Deploy (`03`)**: Railway (Postgres 18 + backend da `main`) e Cloudflare Pages, seguindo `docs/deploy.md`.
+  Depois, o primeiro PR `dev` → `main`.
+- **Releases (`05`)**: criar `Team-Odysseia/telinha-releases` (público, vazio) e um token fine-grained com
+  *Contents: read and write* só nele, salvo como secret `RELEASES_TOKEN` no repo principal.
+- **`DEV_BROWSER_PUBLISH` em produção?** Padrão: desligado.
+- **Testes manuais**: áudio no Mac (`docs/testar.md` §4) e Windows com um amigo (§5).
 
 ## Como trabalhamos
 

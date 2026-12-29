@@ -1,4 +1,4 @@
-# 05 — Distribuição do Windows: release automática, auto-update e página de download
+# 05 — Distribuição do Windows: release automática, auto-update e página de download — código feito em 2026-12-28 (ver README)
 
 **Spec:** `../../specs/2026-12-28-telinha-revisao-design.md` §3. O PR para a `main` que fecha este item é a
 **primeira release** para os amigos.

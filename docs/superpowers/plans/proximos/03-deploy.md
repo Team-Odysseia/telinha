@@ -1,4 +1,4 @@
-# 03 — Deploy (Railway + Cloudflare Pages)
+# 03 — Deploy (Railway + Cloudflare Pages) — preparado em 2026-12-28; falta a parte das contas (ver README)
 
 **É o primeiro PR `dev` → `main`.** Railway e Cloudflare Pages passam a publicar a partir da `main`.
 

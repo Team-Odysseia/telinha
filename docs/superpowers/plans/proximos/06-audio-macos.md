@@ -1,4 +1,4 @@
-# 06 — Áudio no macOS
+# 06 — Áudio no macOS — código feito em 2026-12-28 (ver README)
 
 **Spec:** original §5.3 (mantida pela revisão de 2026-12-28). Hoje o app transmite só vídeo. A interface Rust
 de áudio criada aqui é a mesma que o Windows (`07`) implementa.

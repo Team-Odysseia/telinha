@@ -1,4 +1,4 @@
-# 04 — App no Windows (vídeo)
+# 04 — App no Windows (vídeo) — código feito em 2026-12-28 (ver README)
 
 **Spec:** `../../specs/2026-12-28-telinha-revisao-design.md` §3. Sem máquina nem VM Windows: o CI compila e um
 amigo testa o instalador contra **produção** (depende do `03`).

@@ -1,4 +1,4 @@
-# 07 — Áudio no Windows
+# 07 — Áudio no Windows — código feito em 2026-12-28 (ver README)
 
 **Spec:** original §5.3; revisão `../../specs/2026-12-28-telinha-revisao-design.md` §2.4. Chega aos amigos por
 auto-update.

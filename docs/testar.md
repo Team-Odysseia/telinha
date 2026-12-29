@@ -30,8 +30,34 @@ Em três terminais, na raiz do repositório:
 
 O app fica na bandeja (barra de menus) ao fechar a janela; "Sair" fica no menu da bandeja.
 
+Só uma pessoa transmite por sala. Clique direito em alguém (sendo dono) para bloquear/liberar a
+transmissão ou encerrar a dela.
+
+## 4. Áudio (macOS 14.2+)
+
+O áudio usa os *process taps* do Core Audio, que só dá para testar com gente de verdade:
+
+1. Na primeira transmissão com áudio, o macOS pede **Gravação de áudio do sistema** para o Telinha
+   (Ajustes → Privacidade e Segurança → Gravação de Tela e Áudio do Sistema). Libere e transmita de novo.
+2. **Tela inteira, "Automático"**: toque um vídeo no YouTube e entre numa call do Discord. Quem assiste
+   ouve o YouTube e **não** ouve a call.
+3. **Janela, "Automático"**: transmita a janela do Spotify/Music tocando e, ao mesmo tempo, um vídeo
+   no navegador. Quem assiste ouve só o app da janela.
+4. **Abrir o Discord no meio da transmissão**: em até ~3 s ele passa a ficar de fora.
+5. Se aparecer "Transmitindo sem áudio: …", copie a mensagem.
+
+## 5. Windows (com um amigo, contra produção)
+
+1. GitHub → Actions → **check-windows** → a execução mais recente da `dev` → artefato
+   `telinha-windows` (um `.exe`). Mande para o amigo.
+2. Ele instala ("Mais informações → Executar assim mesmo" no SmartScreen), entra numa sala em
+   `https://telinha.odysseia.dev` e segue o passo 3 acima.
+3. Roteiro: transmitir a tela com YouTube tocando e o Discord em call (a call não pode vazar);
+   transmitir a janela de um jogo; F5 no navegador durante "Conectando…"; fechar a janela capturada.
+4. Se algo der errado, peça o arquivo `%LOCALAPPDATA%\app.telinha.desktop\logs\telinha.log`
+   (no Mac: `~/Library/Logs/app.telinha.desktop/telinha.log`).
+
 ## Limitações desta versão
 
-- Só vídeo (até 720p30). Áudio vem na próxima versão.
-- Só macOS. Windows e Linux vêm depois.
+- Mac só com build local (é só para testes).
 - Sem assinatura da Apple: em outro Mac, abra com clique direito → Abrir na primeira vez.

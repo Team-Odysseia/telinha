@@ -117,6 +117,10 @@ fn pair_from_links(ctrl: &Arc<Controller>, links: impl IntoIterator<Item = Strin
     }
 }
 
+/// Log no stderr e, depois de abrir, em <pasta de logs do app>/telinha.log
+/// (no Windows o app não tem console; é o que um amigo manda quando algo dá errado).
+static LOG_FILE: std::sync::OnceLock<std::sync::Mutex<std::fs::File>> = std::sync::OnceLock::new();
+
 struct StderrLog;
 impl log::Log for StderrLog {
     fn enabled(&self, m: &log::Metadata) -> bool {
@@ -125,9 +129,27 @@ impl log::Log for StderrLog {
     fn log(&self, r: &log::Record) {
         if self.enabled(r.metadata()) && r.target().starts_with("telinha") {
             eprintln!("[telinha] {} {}", r.level(), r.args());
+            if let Some(f) = LOG_FILE.get() {
+                use std::io::Write;
+                let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+                let _ = writeln!(f.lock().unwrap(), "{secs} {} {}", r.level(), r.args());
+            }
         }
     }
     fn flush(&self) {}
+}
+
+fn open_log_file(app: &AppHandle) {
+    let Ok(dir) = app.path().app_log_dir() else { return };
+    let _ = std::fs::create_dir_all(&dir);
+    let path = dir.join("telinha.log");
+    // Recomeça quando passa de 2 MB.
+    if std::fs::metadata(&path).map(|m| m.len() > 2_000_000).unwrap_or(false) {
+        let _ = std::fs::remove_file(&path);
+    }
+    if let Ok(f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+        let _ = LOG_FILE.set(std::sync::Mutex::new(f));
+    }
 }
 
 fn tray(app: &AppHandle) -> tauri::Result<()> {
@@ -182,6 +204,8 @@ pub fn run() {
         .plugin(tauri_plugin_store::Builder::new().build())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(move |app| {
+            open_log_file(app.handle());
+            log::info!("Telinha {}", app.package_info().version);
             let ctrl = Controller::new(app.handle().clone(), API_URL.to_string(), autostart.clone());
             app.manage(ctrl.clone());
             let c = ctrl.clone();
