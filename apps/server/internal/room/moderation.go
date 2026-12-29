@@ -34,7 +34,7 @@ var ownerOnly = map[string]bool{
 // Handle trata uma mensagem do cliente já dentro da sala.
 func (s *Session) Handle(ctx context.Context, env protocol.Envelope) *protocol.Error {
 	r := s.room
-	if mediaTypes[env.Type] {
+	if mediaTypes[env.Type] || env.Type == protocol.TypeStreamPreviewSend {
 		return s.handleMedia(ctx, env)
 	}
 	if browserAppTypes[env.Type] {

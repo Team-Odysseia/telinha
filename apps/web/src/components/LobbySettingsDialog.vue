@@ -37,9 +37,9 @@ function removePassword() {
       <DialogContent class="fixed top-1/2 left-1/2 z-50 flex w-[26rem] -translate-1/2 flex-col gap-6 rounded-2xl bg-panel p-6 shadow-2xl">
         <DialogTitle class="text-lg font-semibold">Configurações da sala</DialogTitle>
 
-        <fieldset class="flex flex-col gap-2">
+        <fieldset class="flex flex-col gap-0.5">
           <legend class="mb-2 text-sm text-muted">Quem pode transmitir</legend>
-          <label class="flex items-center gap-2 text-sm">
+          <label class="-mx-3 flex items-center gap-2 rounded-lg px-3 py-2 text-sm hover:bg-panel-2">
             <input
               type="radio"
               name="policy"
@@ -49,7 +49,7 @@ function removePassword() {
             />
             Todos, menos quem eu bloquear <span class="text-muted">(lista de bloqueio)</span>
           </label>
-          <label class="flex items-center gap-2 text-sm">
+          <label class="-mx-3 flex items-center gap-2 rounded-lg px-3 py-2 text-sm hover:bg-panel-2">
             <input
               type="radio"
               name="policy"
@@ -59,7 +59,7 @@ function removePassword() {
             />
             Só quem eu liberar <span class="text-muted">(lista de liberação)</span>
           </label>
-          <p class="text-xs text-muted">
+          <p class="mt-1 text-xs text-muted">
             Bloqueie ou libere pessoas com o clique direito na lista. Uma pessoa transmite por vez; você pode encerrar a transmissão
             de qualquer um.
           </p>
@@ -82,7 +82,11 @@ function removePassword() {
               {{ store.lobby?.hasPassword ? "Trocar senha" : "Definir senha" }}
             </button>
           </form>
-          <button v-if="store.lobby?.hasPassword" class="self-start text-sm text-danger hover:underline" @click="removePassword">
+          <button
+            v-if="store.lobby?.hasPassword"
+            class="-mx-2 -my-1 self-start rounded px-2 py-1 text-sm text-danger hover:underline"
+            @click="removePassword"
+          >
             Remover senha
           </button>
           <p class="text-xs text-muted">Trocar a senha não tira ninguém da sala; vale para quem entrar depois.</p>

@@ -9,6 +9,7 @@ import { useMediaStore } from "./media";
 const mediaTypes = new Set([
   "room_state", "ice_servers", "stream_started", "stream_viewers", "stream_ended",
   "stream_answer", "watch_offer", "watch_ready", "watch_ended", "error", "stream_idle_warning",
+  "stream_preview", "low_layer",
 ]);
 
 export type Phase = "idle" | "loading" | "need_nickname" | "need_password" | "joining" | "in_room" | "ended";
@@ -38,6 +39,8 @@ export const useRoomStore = defineStore("room", () => {
   const joinError = ref<string | null>(null);
   // App desktop pareado a este navegador.
   const appOnline = ref(false);
+  const appVersion = ref<string | null>(null);
+  const appProtocol = ref<number | null>(null);
   const pairingCode = ref<PairingCode | null>(null);
   let socket: RoomSocket | null = null;
   // Cada open()/leave() invalida continuações assíncronas anteriores.
@@ -97,10 +100,14 @@ export const useRoomStore = defineStore("room", () => {
       case "lobby_updated":
         lobby.value = e.payload as LobbyInfo;
         break;
-      case "app_status":
-        appOnline.value = (e.payload as AppStatus).online;
+      case "app_status": {
+        const st = e.payload as AppStatus;
+        appOnline.value = st.online;
+        appVersion.value = st.online ? st.version || null : null;
+        appProtocol.value = st.online ? st.protocol || null : null;
         if (appOnline.value) pairingCode.value = null;
         break;
+      }
       case "pairing_code":
         pairingCode.value = e.payload as PairingCode;
         break;
@@ -227,6 +234,8 @@ export const useRoomStore = defineStore("room", () => {
     you.value = null;
     members.value = [];
     appOnline.value = false;
+    appVersion.value = null;
+    appProtocol.value = null;
     pairingCode.value = null;
   }
 
@@ -234,7 +243,7 @@ export const useRoomStore = defineStore("room", () => {
   const target = (memberId: string) => ({ memberId });
 
   return {
-    code, phase, preview, lobby, you, members, status, end, joinError, appOnline, pairingCode,
+    code, phase, preview, lobby, you, members, status, end, joinError, appOnline, appVersion, appProtocol, pairingCode,
     me, owner, isOwner, inviteLink, needsPassword,
     apply, open, join, leave, rememberPassword, send,
     kick: (id: string) => send("kick", target(id)),

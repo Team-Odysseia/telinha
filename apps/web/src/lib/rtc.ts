@@ -13,7 +13,12 @@ export function createPeerConnection(iceServers: RTCIceServer[]): RTCPeerConnect
   return pcFactory({ iceServers, bundlePolicy: "max-bundle" });
 }
 
-/** Simulcast: a = 720p até 2 Mbps, b = 360p até 0,6 Mbps, ambos a 30 fps. */
+/**
+ * Simulcast: a = 720p até 2 Mbps, b = 360p até 0,6 Mbps, ambos a 30 fps. As
+ * duas entram ativas na oferta (com o b inativo o navegador escreve "~b" no SDP,
+ * e a Cloudflare não encaminha uma camada pausada mesmo depois de ligada); o
+ * publicador desliga o b logo depois da resposta e só religa com low_layer.
+ */
 export const SIMULCAST_ENCODINGS: RTCRtpEncodingParameters[] = [
   { rid: "a", maxBitrate: 2_000_000, maxFramerate: 30 },
   { rid: "b", scaleResolutionDownBy: 2, maxBitrate: 600_000, maxFramerate: 30 },

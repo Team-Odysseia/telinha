@@ -51,7 +51,9 @@ function unpair() {
     </button>
     <span v-if="store.appOnline" class="flex items-center gap-1 text-xs text-ok" title="App do Telinha conectado">
       🖥 App conectado
-      <button data-test="unpair" class="text-muted hover:text-danger hover:underline" @click="unpair">(desparear)</button>
+      <button data-test="unpair" class="-mx-2 -my-1 rounded px-2 py-1 text-muted hover:text-danger hover:underline" @click="unpair">
+        (desparear)
+      </button>
     </span>
     <PairDialog v-if="pairOpen" v-model:open="pairOpen" />
   </div>

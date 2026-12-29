@@ -1,6 +1,6 @@
 name: check-windows
 
-# Compila o app no Windows, roda os testes e guarda o instalador como artefato
+# Compila o app no Windows, roda os testes e guarda o Telinha.exe (portátil) como artefato
 # (não publica nada). Roda em push na dev que mexa no app (use [skip ci] na
 # mensagem do commit para pular) ou à mão, depois que o arquivo estiver na main.
 on:
@@ -51,12 +51,16 @@ jobs:
         working-directory: apps/desktop/src-tauri
         run: cargo test --locked
 
-      - name: instalador NSIS
+      - name: exe portátil
         working-directory: apps/desktop
-        run: pnpm tauri build --bundles nsis
+        shell: bash
+        run: |
+          pnpm tauri build --no-bundle
+          mkdir -p ../../out
+          cp src-tauri/target/release/telinha-desktop.exe ../../out/Telinha.exe
 
       - uses: actions/upload-artifact@v7
         with:
           name: telinha-windows
-          path: apps/desktop/src-tauri/target/release/bundle/nsis/*.exe
+          path: out/Telinha.exe
           if-no-files-found: error

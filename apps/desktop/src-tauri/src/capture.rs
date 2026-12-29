@@ -1,6 +1,6 @@
 //! Captura de tela e janela (DesktopCapturer do libwebrtc) até o NativeVideoSource.
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -11,9 +11,60 @@ use libwebrtc::video_frame::{I420Buffer, VideoFrame, VideoRotation};
 use libwebrtc::video_source::native::NativeVideoSource;
 use serde::Serialize;
 
+use crate::preview::{self, PreviewFrame};
+
 pub const MAX_W: i32 = 1280;
 pub const MAX_H: i32 = 720;
 const FRAME: Duration = Duration::from_millis(33);
+/// Intervalo entre os quadros reduzidos guardados para a prévia.
+const PREVIEW_EVERY: Duration = Duration::from_secs(1);
+
+/// O que a captura divide com o publicador.
+#[derive(Default)]
+pub struct Shared {
+    /// Último quadro reduzido (~480 px), no máximo um por segundo.
+    pub preview: Mutex<Option<Arc<PreviewFrame>>>,
+    /// Quadros que a captura deixou de pegar porque atrasou mais de 33 ms.
+    pub late_frames: AtomicU64,
+}
+
+impl Shared {
+    fn put_preview(&self, f: PreviewFrame) {
+        if f.width > 0 {
+            *self.preview.lock().unwrap() = Some(Arc::new(f));
+        }
+    }
+}
+
+/// Hora de guardar outro quadro da prévia?
+fn preview_due(last: &mut Option<Instant>) -> bool {
+    let now = Instant::now();
+    if last.is_some_and(|t| now.duration_since(t) < PREVIEW_EVERY) {
+        return false;
+    }
+    *last = Some(now);
+    true
+}
+
+/// Quadros perdidos quando o laço está `behind` atrasado em relação ao relógio.
+fn missed_frames(behind: Duration) -> u64 {
+    (behind.as_nanos() / FRAME.as_nanos()) as u64
+}
+
+/// Espera a vez do próximo quadro; se atrasou, conta os quadros perdidos e segue do agora.
+fn pace(next: &mut Instant, shared: &Shared) {
+    *next += FRAME;
+    let now = Instant::now();
+    if *next > now {
+        std::thread::sleep(*next - now);
+    } else {
+        let missed = missed_frames(now - *next);
+        if missed > 0 {
+            shared.late_frames.fetch_add(missed, Ordering::Relaxed);
+        }
+        *next = now;
+    }
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Source {
@@ -80,8 +131,8 @@ impl Drop for Capture {
     }
 }
 
-/// Começa a capturar a fonte e entregar quadros ao vídeo.
-pub fn start(source_id: &str, video: NativeVideoSource) -> Result<Capture> {
+/// Começa a capturar a fonte e entregar quadros ao vídeo (e à prévia em `shared`).
+pub fn start(source_id: &str, video: NativeVideoSource, shared: Arc<Shared>) -> Result<Capture> {
     let stop = Arc::new(AtomicBool::new(false));
     let flag = stop.clone();
     let id = source_id.to_string();
@@ -91,7 +142,7 @@ pub fn start(source_id: &str, video: NativeVideoSource) -> Result<Capture> {
         .spawn(move || {
             if id == "synthetic" && test_sources() {
                 let _ = ready_tx.send(Ok(()));
-                synthetic(video, flag);
+                synthetic(video, flag, &shared);
                 return;
             }
             let (kind, num) = id.split_once(':').unwrap_or(("", ""));
@@ -114,11 +165,16 @@ pub fn start(source_id: &str, video: NativeVideoSource) -> Result<Capture> {
                 let _ = ready_tx.send(Err(anyhow!("essa tela ou janela não existe mais")));
                 return;
             }
+            let sh = shared.clone();
+            let mut last_preview = None;
             cap.start_capture(src, move |res| {
                 if let Ok(f) = res {
                     let (fw, fh) = (f.width(), f.height());
                     if fw < 2 || fh < 2 {
                         return;
+                    }
+                    if preview_due(&mut last_preview) {
+                        sh.put_preview(preview::downscale_bgra(f.data(), f.stride() as usize, fw as usize, fh as usize, preview::LOCAL_W));
                     }
                     let mut full = I420Buffer::new(fw as u32, fh as u32);
                     let (sy, su, sv) = full.strides();
@@ -134,13 +190,7 @@ pub fn start(source_id: &str, video: NativeVideoSource) -> Result<Capture> {
             let mut next = Instant::now();
             while !flag.load(Ordering::SeqCst) {
                 cap.capture_frame();
-                next += FRAME;
-                let now = Instant::now();
-                if next > now {
-                    std::thread::sleep(next - now);
-                } else {
-                    next = now;
-                }
+                pace(&mut next, &shared);
             }
         })?;
     match ready_rx.recv_timeout(Duration::from_secs(10)) {
@@ -155,10 +205,11 @@ fn now_us() -> i64 {
 }
 
 /// Padrão animado para testes (TELINHA_TEST_SOURCES=1).
-fn synthetic(video: NativeVideoSource, stop: Arc<AtomicBool>) {
+fn synthetic(video: NativeVideoSource, stop: Arc<AtomicBool>, shared: &Shared) {
     let (w, h) = (MAX_W as u32, MAX_H as u32);
     let mut t: u32 = 0;
     let mut next = Instant::now();
+    let mut last_preview = None;
     while !stop.load(Ordering::SeqCst) {
         let mut buf = I420Buffer::new(w, h);
         let (sy, _, _) = buf.strides();
@@ -173,23 +224,39 @@ fn synthetic(video: NativeVideoSource, stop: Arc<AtomicBool>) {
         }
         u.fill(((t * 2) % 256) as u8);
         v.fill(128);
+        if preview_due(&mut last_preview) {
+            let (sy, su, sv) = buf.strides();
+            let (y, u, v) = buf.data();
+            shared.put_preview(preview::downscale_i420(y, sy as usize, u, su as usize, v, sv as usize, w as usize, h as usize, preview::LOCAL_W));
+        }
         let mut frame = VideoFrame::new(VideoRotation::VideoRotation0, buf);
         frame.timestamp_us = now_us();
         video.capture_frame(&frame);
         t = t.wrapping_add(1);
-        next += FRAME;
-        let now = Instant::now();
-        if next > now {
-            std::thread::sleep(next - now);
-        } else {
-            next = now;
-        }
+        pace(&mut next, shared);
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::fit_720;
+    use super::*;
+
+    #[test]
+    fn conta_quadros_atrasados() {
+        assert_eq!(missed_frames(Duration::ZERO), 0);
+        assert_eq!(missed_frames(Duration::from_millis(32)), 0);
+        assert_eq!(missed_frames(Duration::from_millis(33)), 1);
+        assert_eq!(missed_frames(Duration::from_millis(100)), 3);
+    }
+
+    #[test]
+    fn previa_no_maximo_uma_por_segundo() {
+        let mut last = None;
+        assert!(preview_due(&mut last));
+        assert!(!preview_due(&mut last));
+        last = Some(Instant::now() - Duration::from_millis(1100));
+        assert!(preview_due(&mut last));
+    }
 
     #[test]
     fn escala_para_720p() {

@@ -37,6 +37,12 @@ func (f *FakeMedia) Fail(method string) {
 	f.mu.Unlock()
 }
 
+func (f *FakeMedia) Unfail(method string) {
+	f.mu.Lock()
+	delete(f.fail, method)
+	f.mu.Unlock()
+}
+
 // Block faz method esperar até o canal devolvido ser fechado.
 func (f *FakeMedia) Block(method string) chan struct{} {
 	f.mu.Lock()
@@ -68,6 +74,13 @@ func (f *FakeMedia) Calls(method string) []mediaCall {
 		}
 	}
 	return out
+}
+
+// CallCount conta todas as chamadas feitas até agora.
+func (f *FakeMedia) CallCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.calls)
 }
 
 // Closed diz se CloseTracks foi chamado na sessão.

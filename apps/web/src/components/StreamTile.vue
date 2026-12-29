@@ -46,7 +46,12 @@ function fullscreen() {
     >
       <span class="font-semibold">🔴 {{ name }}</span>
       <span v-if="state" data-layer class="rounded bg-white/15 px-1.5 text-xs">{{ state.layer === "high" ? "720p" : "360p" }}</span>
-      <button class="ml-auto rounded px-2 hover:bg-white/15" aria-label="Fechar" title="Parar de assistir" @click="media.unwatch(streamId)">
+      <button
+        class="-my-1 ml-auto rounded px-2 py-1 hover:bg-white/15"
+        aria-label="Fechar"
+        title="Parar de assistir"
+        @click="media.unwatch(streamId)"
+      >
         ×
       </button>
     </div>
@@ -54,15 +59,15 @@ function fullscreen() {
     <div
       class="absolute inset-x-0 bottom-0 flex items-center gap-3 bg-gradient-to-t from-black/70 to-transparent px-3 py-2 text-sm opacity-100 transition group-hover:opacity-100 sm:opacity-0"
     >
-      <button :aria-label="muted ? 'Ativar som' : 'Silenciar'" class="rounded px-1 hover:bg-white/15" @click="muted = !muted">
+      <button :aria-label="muted ? 'Ativar som' : 'Silenciar'" class="-mx-1 -my-1 rounded px-2 py-1 hover:bg-white/15" @click="muted = !muted">
         {{ muted || volume === 0 ? "🔇" : "🔊" }}
       </button>
       <input v-model.number="volume" name="volume" type="range" min="0" max="100" class="w-28 accent-accent" aria-label="Volume" />
-      <label class="flex items-center gap-1.5">
+      <label class="-mx-2 -my-1 flex items-center gap-1.5 rounded-lg px-2 py-1 hover:bg-white/15">
         <input name="forceLow" type="checkbox" :checked="state?.forcedLow" @change="onForceLow" />
         Forçar 360p
       </label>
-      <button class="ml-auto rounded px-2 hover:bg-white/15" aria-label="Tela cheia" @click="fullscreen">⛶</button>
+      <button class="-my-1 ml-auto rounded px-2 py-1 hover:bg-white/15" aria-label="Tela cheia" @click="fullscreen">⛶</button>
     </div>
   </div>
 </template>

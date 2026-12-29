@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiError, createLobby, getLobby, wsUrl } from "./api";
+import { ApiError, createLobby, getLobby, getVersion, wsUrl } from "./api";
 
 function mockFetch(status: number, body: unknown) {
   const fn = vi.fn().mockResolvedValue(new Response(JSON.stringify(body), { status }));
@@ -45,6 +45,12 @@ describe("api", () => {
   it("getLobby devolve os dados da sala", async () => {
     mockFetch(200, { code: "ABCD2345", name: "Sala", hasPassword: true });
     await expect(getLobby("ABCD2345")).resolves.toEqual({ code: "ABCD2345", name: "Sala", hasPassword: true });
+  });
+
+  it("getVersion busca /api/version", async () => {
+    const fn = mockFetch(200, { protocol: 2, server: "abc1234", latestApp: "0.1.12" });
+    await expect(getVersion()).resolves.toEqual({ protocol: 2, server: "abc1234", latestApp: "0.1.12" });
+    expect(fn.mock.calls[0]![0]).toBe("http://localhost:8080/api/version");
   });
 
   it("wsUrl troca https por wss", () => {

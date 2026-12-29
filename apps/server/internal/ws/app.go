@@ -14,6 +14,7 @@ import (
 
 	"github.com/Team-Odysseia/telinha/apps/server/internal/apps"
 	"github.com/Team-Odysseia/telinha/apps/server/internal/protocol"
+	"github.com/Team-Odysseia/telinha/apps/server/internal/room"
 )
 
 const statusUnauthorized websocket.StatusCode = 4003
@@ -56,7 +57,7 @@ func AppHandler(hub *apps.Hub, opts Options) http.Handler {
 			cn.closeWith(statusUnauthorized, protocol.ErrUnauthorized)
 			return
 		}
-		hub.Attach(id, cn)
+		hub.Attach(id, cn, apps.Info{Version: hello.Version, Protocol: hello.Protocol})
 		defer hub.Detach(id, cn)
 
 		if opts.PingInterval > 0 {
@@ -65,6 +66,8 @@ func AppHandler(hub *apps.Hub, opts Options) http.Handler {
 			go keepalive(pingCtx, c, cn, opts)
 		}
 
+		// Mensagens que falam com a Cloudflare vão para a fila; as rápidas
+		// (prévia) e as desconhecidas são tratadas aqui mesmo.
 		mediaQ := make(chan protocol.Envelope, mediaQueueSize)
 		defer close(mediaQ)
 		go func() {
@@ -83,6 +86,12 @@ func AppHandler(hub *apps.Hub, opts Options) http.Handler {
 			}
 			if !limiter.Allow() {
 				cn.Send(protocol.Make(protocol.TypeError, protocol.NewError(protocol.ErrRateLimited, "Mensagens demais, vá com calma.")))
+				continue
+			}
+			if !room.IsMediaType(env.Type) {
+				if perr := hub.Media(context.WithoutCancel(ctx), id, cn, env); perr != nil {
+					cn.Send(protocol.Make(protocol.TypeError, perr))
+				}
 				continue
 			}
 			select {

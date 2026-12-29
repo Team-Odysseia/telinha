@@ -44,6 +44,20 @@ const (
 
 	// App desktop → servidor (WebSocket /ws/app).
 	TypeAppHello = "app_hello"
+
+	// Publicador (app ou navegador do dono) → servidor.
+	TypeStreamPreviewSend = "stream_preview_send" // foto da transmissão a cada ~3 s
+	TypeLowLayerAck       = "low_layer_ack"       // camada 360p ligada/desligada
+)
+
+// ProtocolVersion sobe a cada mudança incompatível nas mensagens. Site, app e
+// servidor precisam concordar (o app e o site avisam quando não concordam).
+const ProtocolVersion = 2
+
+// Limites da prévia da transmissão.
+const (
+	PreviewPrefix   = "data:image/jpeg;base64,"
+	PreviewMaxBytes = 48 * 1024
 )
 
 // Tipos de mensagem enviados pelo servidor.
@@ -67,6 +81,8 @@ const (
 	TypeWatchEnded    = "watch_ended"
 
 	TypeStreamIdleWarning = "stream_idle_warning"
+	TypeStreamPreview     = "stream_preview" // → sala (inclusive o dono)
+	TypeLowLayer          = "low_layer"      // → publicador: ligue/desligue a camada 360p
 
 	TypePairingCode = "pairing_code" // → navegador
 	TypeAppStatus   = "app_status"   // → navegador
@@ -207,6 +223,27 @@ type StreamStart struct {
 	AudioMid string `json:"audioMid,omitempty"`
 	// LobbyCode: sala em que o app transmite (o navegador pode estar em várias).
 	LobbyCode string `json:"lobbyCode,omitempty"`
+	// LowOnDemand: o publicador começa sem a camada 360p e a liga quando o
+	// servidor manda low_layer. Falso (apps antigos): as duas sempre ligadas.
+	LowOnDemand bool `json:"lowOnDemand,omitempty"`
+}
+
+// StreamPreviewSend é a foto da transmissão enviada pelo publicador:
+// data URL JPEG (PreviewPrefix), até PreviewMaxBytes.
+type StreamPreviewSend struct {
+	Image string `json:"image"`
+}
+
+// StreamPreview repassa à sala a última foto de uma transmissão.
+type StreamPreview struct {
+	StreamID string `json:"streamId"`
+	Image    string `json:"image"`
+}
+
+// LowLayer pede ao publicador que ligue ou desligue a camada 360p (rid "b").
+// LowLayerAck confirma, depois que a mudança foi aplicada.
+type LowLayer struct {
+	Enabled bool `json:"enabled"`
 }
 
 // StreamAnswer devolve a resposta SDP da Cloudflare ao publicador.
@@ -326,11 +363,24 @@ type PairingCode struct {
 // AppStatus diz ao navegador se o app pareado está conectado.
 type AppStatus struct {
 	Online bool `json:"online"`
+	// Versão e protocolo do app conectado (vazios/zero: app antigo ou offline).
+	Version  string `json:"version,omitempty"`
+	Protocol int    `json:"protocol,omitempty"`
 }
 
-// AppHello autentica o app desktop.
+// AppHello autentica o app desktop e diz a versão dele.
 type AppHello struct {
-	Token string `json:"token"`
+	Token    string `json:"token"`
+	Version  string `json:"version,omitempty"`
+	Protocol int    `json:"protocol,omitempty"`
+}
+
+// VersionInfo responde GET /api/version.
+type VersionInfo struct {
+	Protocol int    `json:"protocol"`
+	Server   string `json:"server"`
+	// LatestApp é a versão do app na última release (vazio: desconhecida).
+	LatestApp string `json:"latestApp"`
 }
 
 // AppLobby é a sala em que o navegador pareado está.

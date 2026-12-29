@@ -202,6 +202,18 @@ describe("room store", () => {
     expect(s.end).toMatchObject({ title: "Você foi expulso da sala", canRetry: true });
   });
 
+  it("app_status guarda a versão e o protocolo do app; offline limpa", () => {
+    const s = inRoom();
+    last().message("app_status", { online: true, version: "0.1.12", protocol: 2 });
+    expect(s.appOnline).toBe(true);
+    expect(s.appVersion).toBe("0.1.12");
+    expect(s.appProtocol).toBe(2);
+    last().message("app_status", { online: false });
+    expect(s.appOnline).toBe(false);
+    expect(s.appVersion).toBeNull();
+    expect(s.appProtocol).toBeNull();
+  });
+
   it("setPassword(null) envia o campo password explícito", () => {
     const s = inRoom();
     s.setPassword(null);

@@ -45,6 +45,28 @@ describe("QualityMonitor", () => {
     expect(m.degraded).toBe(true);
   });
 
+  it("congelamentos logo depois de uma troca de camada não degradam", () => {
+    const { m, at } = monitor();
+    m.sample({ packetsLost: 0, packetsReceived: 0, freezeCount: 0 });
+    at(2_000);
+    m.layerChanged();
+    // A troca de camada espera um quadro-chave: congela um pouco.
+    at(4_000);
+    m.sample({ packetsLost: 0, packetsReceived: 200, freezeCount: 2 });
+    at(6_000);
+    m.sample({ packetsLost: 0, packetsReceived: 400, freezeCount: 3 });
+    at(10_000);
+    // Salto único de "perda" quando a Cloudflare efetiva a troca.
+    m.sample({ packetsLost: 103, packetsReceived: 1500, freezeCount: 3 });
+    at(13_000);
+    m.sample({ packetsLost: 103, packetsReceived: 2000, freezeCount: 3 });
+    expect(m.degraded).toBe(false);
+    // Passada a carência, congelamentos novos voltam a contar.
+    at(16_000);
+    m.sample({ packetsLost: 103, packetsReceived: 2500, freezeCount: 5 });
+    expect(m.degraded).toBe(true);
+  });
+
   it("volta ao normal só depois de 60 s sem problemas", () => {
     const { m, at } = monitor();
     m.sample({ packetsLost: 0, packetsReceived: 0, freezeCount: 0 });

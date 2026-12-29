@@ -48,6 +48,11 @@ impl Link {
     }
 }
 
+/// app_hello: credencial, versão do app e do protocolo.
+fn hello(token: &str, version: &str) -> Value {
+    json!({ "token": token, "version": version, "protocol": protocol::PROTOCOL_VERSION })
+}
+
 pub fn ws_url(api: &str) -> String {
     let base = api.trim_end_matches('/');
     let base = if let Some(r) = base.strip_prefix("https://") {
@@ -99,7 +104,7 @@ async fn session(ctrl: &Arc<Controller>, token: &str) -> Result<Ended> {
     let (mut sink, mut stream) = ws.split();
     let (tx, mut rx) = mpsc::unbounded_channel::<Envelope>();
     let link = Arc::new(Link { tx, waiters: Mutex::new(HashMap::new()) });
-    link.send(Envelope::new("app_hello", json!({ "token": token })));
+    link.send(Envelope::new("app_hello", hello(token, &ctrl.app_version)));
     let writer = tokio::spawn(async move {
         while let Some(env) = rx.recv().await {
             let text = serde_json::to_string(&env).unwrap_or_default();
@@ -187,6 +192,11 @@ async fn handle(ctrl: &Arc<Controller>, link: &Link, env: Envelope) -> bool {
                 ctrl.on_idle_warning(w.seconds_left);
             }
         }
+        "low_layer" => {
+            if let Ok(l) = serde_json::from_value::<protocol::LowLayer>(env.payload) {
+                ctrl.on_low_layer(l.enabled);
+            }
+        }
         "stream_ended" => {
             let reason = env.payload.get("reason").and_then(|r| r.as_str()).unwrap_or("").to_string();
             ctrl.on_stream_ended(&reason).await;
@@ -214,7 +224,13 @@ async fn handle(ctrl: &Arc<Controller>, link: &Link, env: Envelope) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::ws_url;
+    use super::{hello, ws_url};
+    use serde_json::json;
+
+    #[test]
+    fn app_hello_com_versao() {
+        assert_eq!(hello("tok", "0.1.7"), json!({"token": "tok", "version": "0.1.7", "protocol": 2}));
+    }
 
     #[test]
     fn monta_ws_url() {

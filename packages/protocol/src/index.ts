@@ -112,6 +112,27 @@ export const TypeUnpairApp = "unpair_app";
  */
 export const TypeAppHello = "app_hello";
 /**
+ * Publicador (app ou navegador do dono) → servidor.
+ */
+export const TypeStreamPreviewSend = "stream_preview_send"; // foto da transmissão a cada ~3 s
+/**
+ * Tipos de mensagem enviados pelo cliente.
+ */
+export const TypeLowLayerAck = "low_layer_ack"; // camada 360p ligada/desligada
+/**
+ * ProtocolVersion sobe a cada mudança incompatível nas mensagens. Site, app e
+ * servidor precisam concordar (o app e o site avisam quando não concordam).
+ */
+export const ProtocolVersion = 2;
+/**
+ * Limites da prévia da transmissão.
+ */
+export const PreviewPrefix = "data:image/jpeg;base64,";
+/**
+ * Limites da prévia da transmissão.
+ */
+export const PreviewMaxBytes = 48 * 1024;
+/**
  * Tipos de mensagem enviados pelo servidor.
  */
 export const TypeRoomState = "room_state";
@@ -179,6 +200,14 @@ export const TypeWatchEnded = "watch_ended";
  * Tipos de mensagem enviados pelo servidor.
  */
 export const TypeStreamIdleWarning = "stream_idle_warning";
+/**
+ * Tipos de mensagem enviados pelo servidor.
+ */
+export const TypeStreamPreview = "stream_preview"; // → sala (inclusive o dono)
+/**
+ * Tipos de mensagem enviados pelo servidor.
+ */
+export const TypeLowLayer = "low_layer"; // → publicador: ligue/desligue a camada 360p
 /**
  * Tipos de mensagem enviados pelo servidor.
  */
@@ -421,6 +450,32 @@ export interface StreamStart {
    * LobbyCode: sala em que o app transmite (o navegador pode estar em várias).
    */
   lobbyCode?: string;
+  /**
+   * LowOnDemand: o publicador começa sem a camada 360p e a liga quando o
+   * servidor manda low_layer. Falso (apps antigos): as duas sempre ligadas.
+   */
+  lowOnDemand?: boolean;
+}
+/**
+ * StreamPreviewSend é a foto da transmissão enviada pelo publicador:
+ * data URL JPEG (PreviewPrefix), até PreviewMaxBytes.
+ */
+export interface StreamPreviewSend {
+  image: string;
+}
+/**
+ * StreamPreview repassa à sala a última foto de uma transmissão.
+ */
+export interface StreamPreview {
+  streamId: string;
+  image: string;
+}
+/**
+ * LowLayer pede ao publicador que ligue ou desligue a camada 360p (rid "b").
+ * LowLayerAck confirma, depois que a mudança foi aplicada.
+ */
+export interface LowLayer {
+  enabled: boolean;
 }
 /**
  * StreamAnswer devolve a resposta SDP da Cloudflare ao publicador.
@@ -534,12 +589,30 @@ export interface PairingCode {
  */
 export interface AppStatus {
   online: boolean;
+  /**
+   * Versão e protocolo do app conectado (vazios/zero: app antigo ou offline).
+   */
+  version?: string;
+  protocol?: number /* int */;
 }
 /**
- * AppHello autentica o app desktop.
+ * AppHello autentica o app desktop e diz a versão dele.
  */
 export interface AppHello {
   token: string;
+  version?: string;
+  protocol?: number /* int */;
+}
+/**
+ * VersionInfo responde GET /api/version.
+ */
+export interface VersionInfo {
+  protocol: number /* int */;
+  server: string;
+  /**
+   * LatestApp é a versão do app na última release (vazio: desconhecida).
+   */
+  latestApp: string;
 }
 /**
  * AppLobby é a sala em que o navegador pareado está.

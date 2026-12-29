@@ -57,7 +57,7 @@ watch(
           >
             Abrir no app
           </a>
-          <a v-if="downloadUrl" :href="downloadUrl" target="_blank" rel="noopener" class="text-sm text-accent-2 hover:underline">
+          <a v-if="downloadUrl" :href="downloadUrl" target="_blank" rel="noopener" class="-mx-2 -my-1 rounded px-2 py-1 text-sm text-accent-2 hover:underline">
             Ainda não tem o app? Baixar
           </a>
         </div>

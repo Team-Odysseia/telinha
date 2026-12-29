@@ -15,7 +15,7 @@ import (
 type Rooms interface {
 	PresenceOf(id uuid.UUID) *protocol.AppLobby
 	AppMedia(ctx context.Context, id uuid.UUID, out room.Conn, env protocol.Envelope) *protocol.Error
-	NotifyAppStatus(id uuid.UUID, online bool)
+	NotifyAppStatus(id uuid.UUID, st protocol.AppStatus)
 	AppDisconnected(id uuid.UUID, out room.Conn)
 }
 
@@ -27,6 +27,7 @@ type Hub struct {
 
 	mu    sync.Mutex
 	conns map[uuid.UUID]room.Conn
+	infos map[uuid.UUID]Info // versão de cada app conectado
 	dirty map[uuid.UUID]bool
 
 	wake chan struct{}
@@ -36,7 +37,7 @@ type Hub struct {
 
 // NewHub cria o hub e a goroutine que envia app_state.
 func NewHub(store Store, pairing *Pairing) *Hub {
-	h := &Hub{store: store, pairing: pairing, conns: map[uuid.UUID]room.Conn{}, dirty: map[uuid.UUID]bool{},
+	h := &Hub{store: store, pairing: pairing, conns: map[uuid.UUID]room.Conn{}, infos: map[uuid.UUID]Info{}, dirty: map[uuid.UUID]bool{},
 		wake: make(chan struct{}, 1), stop: make(chan struct{})}
 	go h.loop()
 	return h
@@ -53,17 +54,24 @@ func (h *Hub) Resolve(ctx context.Context, token string) (uuid.UUID, error) {
 	return h.store.Resolve(ctx, token)
 }
 
+// Info é o que o app diz de si no app_hello (vazio/zero: app antigo).
+type Info struct {
+	Version  string
+	Protocol int
+}
+
 // Attach registra a conexão do app; uma conexão anterior do mesmo dispositivo cai.
-func (h *Hub) Attach(id uuid.UUID, c room.Conn) {
+func (h *Hub) Attach(id uuid.UUID, c room.Conn, info Info) {
 	h.mu.Lock()
 	old := h.conns[id]
 	h.conns[id] = c
+	h.infos[id] = info
 	h.mu.Unlock()
 	if old != nil {
 		old.Close("replaced")
 		h.rooms.AppDisconnected(id, old)
 	}
-	h.rooms.NotifyAppStatus(id, true)
+	h.rooms.NotifyAppStatus(id, h.Status(id))
 	h.Changed(id)
 }
 
@@ -73,11 +81,12 @@ func (h *Hub) Detach(id uuid.UUID, c room.Conn) {
 	current := h.conns[id] == c
 	if current {
 		delete(h.conns, id)
+		delete(h.infos, id)
 	}
 	h.mu.Unlock()
 	h.rooms.AppDisconnected(id, c)
 	if current {
-		h.rooms.NotifyAppStatus(id, false)
+		h.rooms.NotifyAppStatus(id, protocol.AppStatus{Online: false})
 	}
 }
 
@@ -92,8 +101,16 @@ func (h *Hub) conn(id uuid.UUID) room.Conn {
 	return h.conns[id]
 }
 
-// Online diz se o app do dispositivo está conectado.
-func (h *Hub) Online(id uuid.UUID) bool { return h.conn(id) != nil }
+// Status diz se o app do dispositivo está conectado, e em que versão.
+func (h *Hub) Status(id uuid.UUID) protocol.AppStatus {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.conns[id] == nil {
+		return protocol.AppStatus{Online: false}
+	}
+	info := h.infos[id]
+	return protocol.AppStatus{Online: true, Version: info.Version, Protocol: info.Protocol}
+}
 
 // RequestStream pede ao app que transmita na sala.
 func (h *Hub) RequestStream(id uuid.UUID, lobbyCode string) bool {
@@ -116,12 +133,13 @@ func (h *Hub) Unpair(ctx context.Context, id uuid.UUID) error {
 	h.mu.Lock()
 	c := h.conns[id]
 	delete(h.conns, id)
+	delete(h.infos, id)
 	h.mu.Unlock()
 	if c != nil {
 		c.Send(protocol.Make(protocol.TypeAppState, protocol.AppState{Paired: false}))
 		c.Close(protocol.ErrUnauthorized)
 		h.rooms.AppDisconnected(id, c)
-		h.rooms.NotifyAppStatus(id, false)
+		h.rooms.NotifyAppStatus(id, protocol.AppStatus{Online: false})
 	}
 	return nil
 }

@@ -15,6 +15,9 @@ const WINDOW_MS = 10_000;
 const RECOVER_MS = 60_000;
 const MAX_LOSS = 0.05;
 const MAX_FREEZES = 2;
+/** Depois de trocar de camada há congelamentos e um salto de pacotes "perdidos" (a
+ * troca acontece no próximo quadro-chave, às vezes vários segundos depois): não conta. */
+const SWITCH_GRACE_MS = 12_000;
 
 /**
  * Decide se a conexão está ruim a partir dos contadores cumulativos do
@@ -24,11 +27,22 @@ const MAX_FREEZES = 2;
 export class QualityMonitor {
   private history: (QualitySample & { t: number })[] = [];
   private lastBadAt: number | null = null;
+  private graceUntil = 0;
 
   constructor(private now: () => number = () => Date.now()) {}
 
+  /** Avisa que a camada mudou: os próximos segundos não contam como conexão ruim. */
+  layerChanged(): void {
+    this.graceUntil = this.now() + SWITCH_GRACE_MS;
+  }
+
   sample(s: QualitySample): void {
     const t = this.now();
+    if (t < this.graceUntil) {
+      // Durante a carência só atualiza a base: o que acontecer aqui fica de fora.
+      this.history = [{ ...s, t }];
+      return;
+    }
     this.history.push({ ...s, t });
     // Mantém uma amostra na borda da janela como base.
     while (this.history.length > 1 && this.history[1]!.t <= t - WINDOW_MS) this.history.shift();

@@ -1,5 +1,5 @@
 //! Estado do app e as ações da interface.
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use libwebrtc::peer_connection_factory::PeerConnectionFactory;
@@ -11,8 +11,9 @@ use tokio::sync::Notify;
 
 use crate::audio::{self, AudioChoice};
 use crate::client::Link;
-use crate::protocol::{AppLobby, Envelope, normalize_code};
+use crate::protocol::{AppLobby, Envelope, LowLayer, PROTOCOL_VERSION, normalize_code};
 use crate::publisher::Publisher;
+use crate::version;
 
 const STORE: &str = "telinha.json";
 const TOKEN_KEY: &str = "appToken";
@@ -33,11 +34,21 @@ pub struct UiState {
     /// Aviso que não impede a transmissão (ex.: sem áudio).
     pub warning: Option<String>,
     pub api_url: String,
+    /// Versão do app ("dev" em builds locais).
+    pub app_version: String,
+    /// Versão do app na última release, segundo o backend.
+    pub latest_app: Option<String>,
+    /// O protocolo do backend é diferente do deste app.
+    pub protocol_mismatch: bool,
+    /// Camada 360p ligada agora.
+    pub low_layer: bool,
 }
 
 pub struct Controller {
     pub app: AppHandle,
     pub api: String,
+    /// Versão do app ("dev" em builds locais).
+    pub app_version: String,
     pub token_changed: Notify,
     autostart: Option<String>,
     token: Mutex<Option<String>>,
@@ -51,6 +62,9 @@ pub struct Controller {
     target_lobby: Mutex<Option<String>>,
     /// Código de um link telinha:// esperando confirmação (já pareado).
     pending_pair: Mutex<Option<String>>,
+    /// Último pedido do servidor para a camada 360p (pode chegar antes de a
+    /// transmissão ficar guardada em `publisher`).
+    low_wanted: AtomicBool,
     factory: PeerConnectionFactory,
 }
 
@@ -83,10 +97,18 @@ impl Controller {
             .ok()
             .and_then(|s| s.get(TOKEN_KEY))
             .and_then(|v| v.as_str().map(str::to_string));
-        let state = UiState { paired: token.is_some(), streaming: "idle".into(), api_url: api.clone(), ..Default::default() };
+        let app_version = version::display_version(&app.package_info().version.to_string(), cfg!(debug_assertions));
+        let state = UiState {
+            paired: token.is_some(),
+            streaming: "idle".into(),
+            api_url: api.clone(),
+            app_version: app_version.clone(),
+            ..Default::default()
+        };
         Arc::new(Self {
             app,
             api,
+            app_version,
             token_changed: Notify::new(),
             autostart,
             token: Mutex::new(token),
@@ -96,6 +118,7 @@ impl Controller {
             generation: AtomicU64::new(0),
             target_lobby: Mutex::new(None),
             pending_pair: Mutex::new(None),
+            low_wanted: AtomicBool::new(false),
             factory: PeerConnectionFactory::default(),
         })
     }
@@ -189,6 +212,51 @@ impl Controller {
             s.connected = true;
             s.error = None;
         });
+        // Confere a versão a cada conexão (e baixa a nova em segundo plano no Windows).
+        let app = self.app.clone();
+        tauri::async_runtime::spawn(async move { crate::updater::background_check(&app).await });
+    }
+
+    /// Consulta GET /api/version e atualiza latestApp/protocolMismatch.
+    pub async fn refresh_version(&self) -> anyhow::Result<version::VersionInfo> {
+        let info = version::fetch(&self.api).await?;
+        let latest = Some(info.latest_app.clone()).filter(|v| !v.is_empty());
+        let mismatch = info.protocol != PROTOCOL_VERSION;
+        if mismatch {
+            log::warn!("protocolo do servidor {} ≠ {PROTOCOL_VERSION} do app", info.protocol);
+        }
+        self.update(|s| {
+            s.latest_app = latest;
+            s.protocol_mismatch = mismatch;
+        });
+        Ok(info)
+    }
+
+    /// O servidor pediu para ligar/desligar a camada 360p: aplica e confirma.
+    pub fn on_low_layer(&self, enabled: bool) {
+        self.low_wanted.store(enabled, Ordering::SeqCst);
+        // A trava da transmissão fica com quem aplica até o ack sair: assim o ack
+        // daqui e o do start_stream (pedido que chegou enquanto conectava) nunca
+        // saem fora de ordem.
+        let slot = self.publisher.lock().unwrap();
+        let Some(p) = slot.as_ref() else { return }; // ainda conectando: start_stream aplica ao guardar
+        let ok = self.send_low_ack(enabled, p.set_low_layer(enabled));
+        drop(slot);
+        if ok {
+            self.update(|s| s.low_layer = enabled);
+        }
+    }
+
+    /// Confirma ao servidor a camada 360p aplicada (false: não deu para aplicar).
+    fn send_low_ack(&self, enabled: bool, applied: anyhow::Result<()>) -> bool {
+        if let Err(e) = applied {
+            log::warn!("camada 360p: {e}");
+            return false;
+        }
+        if let Some(l) = self.link.lock().unwrap().clone() {
+            l.send(Envelope::new("low_layer_ack", json!(LowLayer { enabled })));
+        }
+        true
     }
 
     pub async fn on_disconnected(self: &Arc<Self>, err: Option<String>) {
@@ -198,6 +266,7 @@ impl Controller {
             s.connected = false;
             s.lobby = None;
             s.streaming = "idle".into();
+            s.low_layer = false;
             s.viewers = 0;
             s.idle_warning = None;
             if err.is_some() {
@@ -211,6 +280,7 @@ impl Controller {
             self.end_local();
             self.update(|s| {
                 s.streaming = "idle".into();
+                s.low_layer = false;
                 s.viewers = 0;
                 s.idle_warning = None;
             });
@@ -252,6 +322,7 @@ impl Controller {
         let msg = ended_message(reason);
         self.update(|s| {
             s.streaming = "idle".into();
+            s.low_layer = false;
             s.viewers = 0;
             s.idle_warning = None;
             if msg.is_some() {
@@ -288,6 +359,7 @@ impl Controller {
         }
         let code = self.target_lobby.lock().unwrap().take().unwrap_or(lobby.code);
         let my = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
+        self.low_wanted.store(false, Ordering::SeqCst);
         self.update(|s| {
             s.streaming = "starting".into();
             s.source = Some(source_id.clone());
@@ -303,7 +375,7 @@ impl Controller {
         let on_fail = move || {
             tauri::async_runtime::spawn(async move { me.on_video_failed(my).await });
         };
-        match Publisher::start(&self.factory, &link, &source_id, plan, &code, on_fail).await {
+        match Publisher::start(&self.app, &self.factory, &link, &source_id, plan, &code, on_fail).await {
             Ok(p) => {
                 let warning = p.audio_warning.clone();
                 let mut slot = self.publisher.lock().unwrap();
@@ -312,10 +384,17 @@ impl Controller {
                     link.send(Envelope::new("stream_stop", Value::Null));
                     return Err("A transmissão foi encerrada.".into());
                 }
+                // low_layer que chegou enquanto conectava (o ack sai ainda com a trava).
+                if self.low_wanted.load(Ordering::SeqCst) {
+                    let applied = p.set_low_layer(true);
+                    self.send_low_ack(true, applied);
+                }
+                let low_layer = p.low_layer();
                 *slot = Some(p);
                 drop(slot);
                 self.update(|s| {
                     s.streaming = "live".into();
+                    s.low_layer = low_layer;
                     s.viewers = 0;
                     s.idle_warning = None;
                     s.warning = warning;
@@ -328,6 +407,7 @@ impl Controller {
                     link.send(Envelope::new("stream_stop", Value::Null));
                     self.update(|s| {
                         s.streaming = "idle".into();
+                        s.low_layer = false;
                         s.error = Some(msg.clone());
                     });
                 }
@@ -350,6 +430,7 @@ impl Controller {
         }
         self.update(|s| {
             s.streaming = "idle".into();
+            s.low_layer = false;
             s.viewers = 0;
             s.idle_warning = None;
         });

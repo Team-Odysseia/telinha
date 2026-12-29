@@ -148,6 +148,43 @@ func TestNon2xxIsError(t *testing.T) {
 	}
 }
 
+func TestNon2xxIsAPIError(t *testing.T) {
+	c, _, _ := newTestClient(t, func(recorded) (int, string) {
+		return 410, `{"errorCode":"session_error","errorDescription":"Session appears to be disconnected."}`
+	})
+	err := c.SetLayer(context.Background(), "V1", "2", "b")
+	var ae *APIError
+	if !errors.As(err, &ae) || ae.Status != 410 || ae.Code != "session_error" || ae.Description != "Session appears to be disconnected." {
+		t.Fatalf("err = %#v", err)
+	}
+	if want := "cloudflare: HTTP 410: session_error Session appears to be disconnected."; err.Error() != want {
+		t.Fatalf("Error() = %q, want %q", err.Error(), want)
+	}
+}
+
+// A sessão já desconectada (o cliente fechou a PeerConnection) não tem mais
+// tracks: fechar não é erro.
+func TestCloseTracksGoneIsNotError(t *testing.T) {
+	c, f, _ := newTestClient(t, func(recorded) (int, string) {
+		return 410, `{"errorCode":"session_error","errorDescription":"Session appears to be disconnected. Please check if the PeerConnection is connected."}`
+	})
+	if err := c.CloseTracks(context.Background(), "V1", []string{"2"}); err != nil {
+		t.Fatalf("410 ao fechar = %v", err)
+	}
+	if f.count() != 1 {
+		t.Fatalf("requisições = %d", f.count())
+	}
+}
+
+func TestCloseTracksOtherErrorsStillFail(t *testing.T) {
+	c, _, _ := newTestClient(t, func(recorded) (int, string) { return 500, `{"errorCode":"internal"}` })
+	err := c.CloseTracks(context.Background(), "V1", []string{"2"})
+	var ae *APIError
+	if !errors.As(err, &ae) || ae.Status != 500 {
+		t.Fatalf("err = %v", err)
+	}
+}
+
 func TestRenegotiateSendsAnswer(t *testing.T) {
 	c, f, _ := newTestClient(t, nil)
 	if err := c.Renegotiate(context.Background(), "V1", "A"); err != nil {

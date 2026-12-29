@@ -30,8 +30,11 @@ anyhow = "1"
 log = "0.4"
 tauri-plugin-updater = { version = "2", default-features = false, features = ["rustls-tls"] }
 futures-executor = "0.3"
+jpeg-encoder = "0.7.1"
+base64 = "0.22"
 
 [target.'cfg(windows)'.dependencies]
+self-replace = "1.5.1"
 wasapi = "0.29"
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Diagnostics_ToolHelp", "Win32_UI_WindowsAndMessaging"] }
 

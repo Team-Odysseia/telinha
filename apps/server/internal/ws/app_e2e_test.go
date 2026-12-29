@@ -106,6 +106,54 @@ func TestAppHelloAndState(t *testing.T) {
 	}
 }
 
+func TestAppHelloVersionReachesBrowser(t *testing.T) {
+	srv := newAppServer(t)
+	code, ownerTok := createLobby(t, srv, "")
+	a, _ := join(t, srv, code, ownerTok, "ana", nil)
+	tok := pairApp(t, srv, a)
+	app := dialApp(t, srv)
+	send(t, app, protocol.TypeAppHello, protocol.AppHello{Token: tok, Version: "0.1.7", Protocol: protocol.ProtocolVersion})
+	readUntil(t, app, protocol.TypeAppState, nil)
+	var as protocol.AppStatus
+	readUntil(t, a, protocol.TypeAppStatus, &as)
+	for !as.Online {
+		readUntil(t, a, protocol.TypeAppStatus, &as)
+	}
+	if as.Version != "0.1.7" || as.Protocol != protocol.ProtocolVersion {
+		t.Fatalf("app_status = %+v", as)
+	}
+	// Outra aba do mesmo navegador também fica sabendo, ao entrar.
+	a2, _ := join(t, srv, code, ownerTok, "ana", nil)
+	readUntil(t, a2, protocol.TypeAppStatus, &as)
+	if !as.Online || as.Version != "0.1.7" {
+		t.Fatalf("app_status ao entrar = %+v", as)
+	}
+}
+
+// A prévia (até ~48 KB) passa pelo limite de leitura do WebSocket e chega à sala.
+func TestAppPreviewReachesRoom(t *testing.T) {
+	srv := newAppServer(t)
+	code, ownerTok := createLobby(t, srv, "")
+	a, _ := join(t, srv, code, ownerTok, "ana", nil)
+	b, _ := join(t, srv, code, token(), "bia", nil)
+	app, _ := helloApp(t, srv, pairApp(t, srv, a))
+	a.SetReadLimit(1 << 20) // o padrão do cliente de teste é 32 KB
+	b.SetReadLimit(1 << 20)
+	send(t, app, protocol.TypeStreamStart, protocol.StreamStart{Offer: "O", VideoMid: "0", LowOnDemand: true})
+	readUntil(t, app, protocol.TypeStreamAnswer, nil)
+	send(t, app, protocol.TypeStreamReady, struct{}{})
+	var si protocol.StreamInfo
+	readUntil(t, b, protocol.TypeStreamStarted, &si)
+	img := protocol.PreviewPrefix + strings.Repeat("A", protocol.PreviewMaxBytes-len(protocol.PreviewPrefix))
+	send(t, app, protocol.TypeStreamPreviewSend, protocol.StreamPreviewSend{Image: img})
+	var p protocol.StreamPreview
+	readUntil(t, b, protocol.TypeStreamPreview, &p)
+	if p.StreamID != si.ID || p.Image != img {
+		t.Fatalf("stream_preview: id=%q tamanho=%d", p.StreamID, len(p.Image))
+	}
+	readUntil(t, a, protocol.TypeStreamPreview, nil) // o dono também vê
+}
+
 func TestAppBadToken(t *testing.T) {
 	srv := newAppServer(t)
 	app := dialApp(t, srv)

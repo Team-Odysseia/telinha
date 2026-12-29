@@ -46,7 +46,8 @@ type Conn interface {
 
 // AppLink é o que as salas usam dos apps desktop pareados.
 type AppLink interface {
-	Online(id uuid.UUID) bool
+	// Status diz se o app do dispositivo está conectado, e em que versão.
+	Status(id uuid.UUID) protocol.AppStatus
 	RequestStream(id uuid.UUID, lobbyCode string) bool
 	PairingCode(id uuid.UUID) (string, time.Time, error)
 	Unpair(ctx context.Context, id uuid.UUID) error

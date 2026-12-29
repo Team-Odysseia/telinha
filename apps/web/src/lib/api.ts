@@ -1,3 +1,4 @@
+import type { VersionInfo } from "@telinha/protocol";
 import { getDeviceToken } from "./device";
 
 export class ApiError extends Error {
@@ -56,4 +57,9 @@ export interface LobbyPreview {
 
 export function getLobby(code: string): Promise<LobbyPreview> {
   return request<LobbyPreview>(`/api/lobbies/${encodeURIComponent(code)}`);
+}
+
+/** Protocolo do servidor, commit dele e a última versão publicada do app. */
+export function getVersion(): Promise<VersionInfo> {
+  return request<VersionInfo>("/api/version", { cache: "no-store" });
 }

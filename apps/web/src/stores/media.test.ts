@@ -7,6 +7,8 @@ import { RoomSocket, type RoomSocketOptions } from "../lib/roomSocket";
 import { useRoomStore } from "./room";
 import { useMediaStore } from "./media";
 import { useToast } from "../lib/toast";
+import { setFrameGrabberFactory, type FrameGrabber } from "../lib/preview";
+import { PreviewMaxBytes } from "@telinha/protocol";
 
 const factory = (o: RoomSocketOptions) =>
   new RoomSocket({ ...o, WebSocketImpl: FakeWebSocket as unknown as typeof WebSocket });
@@ -51,6 +53,7 @@ describe("media store", () => {
     localStorage.clear();
     vi.stubEnv("VITE_API_URL", "http://localhost:8080");
     useToast().toasts.value = [];
+    setFrameGrabberFactory(() => ({ grab: () => null, close() {} }));
   });
   afterEach(() => vi.unstubAllEnvs());
 
@@ -174,8 +177,11 @@ describe("media store", () => {
     const vt = pc.transceivers[0]!;
     expect(vt.init?.direction).toBe("sendonly");
     expect(vt.init?.sendEncodings?.map((e) => e.rid)).toEqual(["a", "b"]);
+    // As duas camadas entram ativas na oferta: com o b inativo o navegador o marca
+    // como pausado (~b) no SDP e a Cloudflare nunca o encaminha depois de ligado.
+    expect(vt.init?.sendEncodings?.map((e) => e.active ?? true)).toEqual([true, true]);
     expect(video.contentHint).toBe("motion");
-    expect(sentOf("stream_start")[0]!.payload).toEqual({ offer: "LOCAL-OFFER", videoMid: "0", audioMid: "1" });
+    expect(sentOf("stream_start")[0]!.payload).toEqual({ offer: "LOCAL-OFFER", videoMid: "0", audioMid: "1", lowOnDemand: true });
     ws().message("stream_answer", { answer: "SFU-ANSWER" });
     await vi.waitFor(() =>
       expect(pc.calls.find((c) => c.method === "setRemoteDescription")?.arg).toEqual({ type: "answer", sdp: "SFU-ANSWER" }),
@@ -184,6 +190,8 @@ describe("media store", () => {
     await p;
     await vi.waitFor(() => expect(sentOf("stream_ready")).toHaveLength(1));
     expect(media.publishing).toBe("live");
+    // Depois da resposta o 360p é desligado até o servidor pedir (low_layer).
+    expect(vt.sender.encodings.map((e) => [e.rid, e.active ?? true])).toEqual([["a", true], ["b", false]]);
   });
 
   it("dono encerra minha transmissão: para e avisa", async () => {
@@ -382,6 +390,112 @@ describe("media store", () => {
       ws().message("stream_ended", { streamId: "s1", reason: "budget_locked" });
       ws().message("watch_ended", { streamId: "s1", reason: "budget_locked" });
       expect(useToast().toasts.value.map((t) => t.text)).toEqual([quota]);
+    });
+  });
+  describe("prévia e 360p sob demanda", () => {
+    const JPEG = "data:image/jpeg;base64,AAAA";
+
+    it("stream_preview guarda a prévia; stream_ended e room_state limpam", () => {
+      const { media } = inRoom();
+      ws().message("stream_preview", { streamId: "s1", image: JPEG });
+      ws().message("stream_preview", { streamId: "s2", image: JPEG + "B" });
+      expect(media.previews).toEqual({ s1: JPEG, s2: JPEG + "B" });
+      ws().message("stream_ended", { streamId: "s1", reason: "stopped" });
+      expect(media.previews).toEqual({ s2: JPEG + "B" });
+      ws().message("room_state", { lobby, you: "a", members: [A, B, C], streams: [s2] });
+      expect(media.previews).toEqual({});
+    });
+
+    it("prévia chegando logo depois do room_state fica guardada", () => {
+      const { media } = inRoom([s1]);
+      ws().message("stream_preview", { streamId: "s1", image: JPEG });
+      expect(media.previews.s1).toBe(JPEG);
+    });
+
+    it("ignora prévia de transmissão desconhecida ou que não é JPEG", () => {
+      const { media } = inRoom();
+      ws().message("stream_preview", { streamId: "zz", image: JPEG });
+      ws().message("stream_preview", { streamId: "s1", image: "javascript:alert(1)" });
+      ws().message("stream_preview", { streamId: "s2", image: "data:image/svg+xml;base64,AAAA" });
+      expect(media.previews).toEqual({});
+    });
+
+    function fakeGrabber(images: (string | null)[]) {
+      const g = { quality: [] as number[], closed: false, grab: (q: number) => (g.quality.push(q), images.shift() ?? null), close: () => (g.closed = true) };
+      setFrameGrabberFactory(() => g as FrameGrabber);
+      return g;
+    }
+
+    async function publishLive() {
+      const { media } = inRoom([]);
+      const video = { kind: "video", contentHint: "", addEventListener() {}, stop: vi.fn() };
+      const stream = { getVideoTracks: () => [video], getAudioTracks: () => [], getTracks: () => [video] };
+      const p = media.startPublishing(stream as unknown as MediaStream);
+      await vi.waitFor(() => expect(sentOf("stream_start")).toHaveLength(1));
+      ws().message("stream_answer", { answer: "A" });
+      await vi.waitFor(() => expect(pcs()[0]!.remoteDescription).not.toBeNull());
+      pcs()[0]!.connect();
+      await p;
+      ws().message("stream_started", { ...s1, id: "mine", memberId: "a" });
+      return media;
+    }
+
+    it("low_layer liga e desliga a camada b e confirma depois de aplicar", async () => {
+      await publishLive();
+      const sender = pcs()[0]!.transceivers[0]!.sender;
+      ws().message("low_layer", { enabled: true });
+      await vi.waitFor(() => expect(sentOf("low_layer_ack")).toEqual([{ type: "low_layer_ack", payload: { enabled: true } }]));
+      expect(sender.encodings.map((e) => [e.rid, e.active ?? true])).toEqual([["a", true], ["b", true]]);
+      ws().message("low_layer", { enabled: false });
+      await vi.waitFor(() => expect(sentOf("low_layer_ack")).toHaveLength(2));
+      expect(sentOf("low_layer_ack")[1]!.payload).toEqual({ enabled: false });
+      expect(sender.encodings.find((e) => e.rid === "b")?.active).toBe(false);
+    });
+
+    it("low_layer sem transmissão é ignorado", async () => {
+      inRoom([]);
+      ws().message("low_layer", { enabled: true });
+      await new Promise((r) => setTimeout(r, 10));
+      expect(sentOf("low_layer_ack")).toHaveLength(0);
+    });
+
+    it("ao vivo, manda a primeira prévia logo e depois a cada 60 s; para junto com a transmissão", async () => {
+      const g = fakeGrabber([null, JPEG, JPEG + "2", JPEG + "3"]);
+      vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+      try {
+        const media = await publishLive();
+        await vi.advanceTimersByTimeAsync(3000); // sem quadro ainda: tenta de novo em 3 s
+        expect(sentOf("stream_preview_send")).toHaveLength(0);
+        await vi.advanceTimersByTimeAsync(3000);
+        expect(sentOf("stream_preview_send")).toEqual([{ type: "stream_preview_send", payload: { image: JPEG } }]);
+        expect(g.quality.at(-1)).toBe(0.6);
+        await vi.advanceTimersByTimeAsync(57_000);
+        expect(sentOf("stream_preview_send")).toHaveLength(1);
+        await vi.advanceTimersByTimeAsync(3000);
+        expect(sentOf("stream_preview_send")).toHaveLength(2);
+        media.stopPublishing();
+        expect(g.closed).toBe(true);
+        await vi.advanceTimersByTimeAsync(120_000);
+        expect(sentOf("stream_preview_send")).toHaveLength(2);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("prévia grande demais tenta com qualidade menor e desiste se não couber", async () => {
+      const big = "data:image/jpeg;base64," + "A".repeat(PreviewMaxBytes);
+      const g = fakeGrabber([big, JPEG, big, big]);
+      vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+      try {
+        await publishLive();
+        await vi.advanceTimersByTimeAsync(3000);
+        expect(g.quality).toEqual([0.6, 0.4]);
+        expect(sentOf("stream_preview_send")).toEqual([{ type: "stream_preview_send", payload: { image: JPEG } }]);
+        await vi.advanceTimersByTimeAsync(3000);
+        expect(sentOf("stream_preview_send")).toHaveLength(1);
+      } finally {
+        vi.useRealTimers();
+      }
     });
   });
 });
