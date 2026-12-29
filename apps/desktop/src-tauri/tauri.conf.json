@@ -14,11 +14,11 @@
       {
         "label": "main",
         "title": "Telinha",
-        "width": 560,
-        "height": 780,
+        "width": 960,
+        "height": 640,
         "resizable": true,
-        "minWidth": 480,
-        "minHeight": 640
+        "minWidth": 820,
+        "minHeight": 560
       }
     ],
     "security": {

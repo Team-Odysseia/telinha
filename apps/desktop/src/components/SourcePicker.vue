@@ -18,7 +18,7 @@ const groups = computed(() =>
 
 <template>
   <section
-    class="flex min-h-36 flex-1 basis-0 flex-col rounded-xl border bg-panel transition-colors"
+    class="flex min-h-0 flex-col rounded-xl border bg-panel transition-colors"
     :class="highlight ? 'border-accent' : 'border-line'"
     data-testid="source-picker"
   >

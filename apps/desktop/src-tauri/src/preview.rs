@@ -1,11 +1,22 @@
 //! Prévia da transmissão: quadro reduzido (média por blocos) e JPEG em data URL.
 //!
-//! A captura guarda um quadro de ~480 px por segundo num slot compartilhado; o
-//! publicador codifica para a janela do app (1 s) e para a sala (a cada 60 s, 320 px).
+//! A captura guarda o quadro reduzido mais recente num slot compartilhado: a
+//! cada quadro enquanto a janela do app mostra a prévia (tempo real, pelo canal
+//! binário `LiveSink`), senão um por segundo. A sala recebe uma foto de 320 px
+//! a cada 60 s.
+use std::sync::Mutex;
+
 use base64::Engine;
+use tauri::ipc::{Channel, InvokeResponseBody};
 
 /// Largura da prévia mostrada no próprio app.
-pub const LOCAL_W: usize = 480;
+pub const LOCAL_W: usize = 640;
+/// Qualidade do JPEG da prévia local.
+const LOCAL_QUALITY: u8 = 70;
+
+/// Canal para a janela do app receber a prévia ao vivo (JPEG cru por quadro).
+/// None: ninguém olhando (janela escondida ou fora da tela ao vivo).
+pub type LiveSink = Mutex<Option<Channel<InvokeResponseBody>>>;
 /// Largura da foto enviada à sala.
 pub const ROOM_W: usize = 320;
 /// Limite do servidor para a foto da sala (a data URL inteira).
@@ -107,10 +118,13 @@ pub fn data_url(jpeg: &[u8]) -> String {
     format!("{PREFIX}{}", base64::engine::general_purpose::STANDARD.encode(jpeg))
 }
 
-/// Prévia nítida para a janela do app (~480 px).
-pub fn local_preview(f: &PreviewFrame) -> Option<String> {
-    let small = if f.width > LOCAL_W { downscale_rgb(f, LOCAL_W) } else { f.clone() };
-    encode_jpeg(&small, 75).map(|j| data_url(&j))
+/// Prévia nítida para a janela do app (~640 px), em JPEG cru.
+pub fn local_jpeg(f: &PreviewFrame) -> Option<Vec<u8>> {
+    if f.width > LOCAL_W {
+        encode_jpeg(&downscale_rgb(f, LOCAL_W), LOCAL_QUALITY)
+    } else {
+        encode_jpeg(f, LOCAL_QUALITY)
+    }
 }
 
 /// Foto para a sala: 320 px, qualidade ~60, baixando até caber em 48 KB
@@ -205,7 +219,9 @@ mod tests {
         let jpeg = encode_jpeg(&f, 75).unwrap();
         assert_eq!(&jpeg[..2], &[0xFF, 0xD8]);
         assert_eq!(&jpeg[jpeg.len() - 2..], &[0xFF, 0xD9]);
-        let url = local_preview(&f).unwrap();
+        let local = local_jpeg(&f).unwrap();
+        assert_eq!(&local[..2], &[0xFF, 0xD8]);
+        let url = room_preview(&f).unwrap();
         assert!(url.starts_with(PREFIX));
         let back = base64::engine::general_purpose::STANDARD.decode(&url[PREFIX.len()..]).unwrap();
         assert_eq!(&back[..2], &[0xFF, 0xD8]);

@@ -62,17 +62,20 @@ O áudio usa os *process taps* do Core Audio, que só dá para testar com gente 
 ## 6. Rodada de 2026-12-29 (prévia, 360p sob demanda, versões, exe portátil)
 
 1. **Prévia**: com alguém transmitindo pelo app, quem está na sala vê a foto borrada (a primeira sai
-   logo, depois atualiza a cada 60 s) e clica para assistir; quem transmite vê a foto nítida no site e a prévia ao vivo no app.
+   logo, depois atualiza a cada 60 s) e clica para assistir; quem transmite vê a foto nítida no site e, no app, a prévia em tempo real (~30 fps; ao minimizar a janela ela pausa).
 2. **360p sob demanda**: no app, durante a transmissão, o gráfico de bitrate só mostra a linha do 360p
    e o selo "360p ligado" quando um espectador marca "Forçar 360p" (ou a conexão dele piora). Desmarcando,
    o 360p desliga uns 15 s depois. Ficar de olho: o 360p tem que chegar ao espectador (o vídeo fica menor).
-3. **Gráficos**: bitrate e frames perdidos se movem; "Limitado pela CPU/rede" aparece quando for o caso.
-4. **Versões**: rodapé do site ("Site abc1234 · App 0.1.N") e do app ("App 0.1.N"); "Verificar
+3. **Trocar sem parar**: ao vivo, "Trocar tela ou áudio" → escolher outra tela/janela e outro modo de áudio →
+   Aplicar. Quem assiste continua conectado e passa a ver a fonte nova; os gráficos não zeram. Testar também
+   começar "Sem áudio" e ligar o áudio no meio (a faixa de áudio agora existe sempre, em silêncio quando sem áudio).
+4. **Gráficos**: bitrate e frames perdidos se movem; "Limitado pela CPU/rede" aparece quando for o caso.
+5. **Versões**: rodapé do site ("Site abc1234 · App 0.1.N") e do app ("App 0.1.N"); "Verificar
    atualizações" no app diz que está na mais recente.
-5. **Atualização do exe** (depois do merge na `main`): com o `Telinha.exe` da release aberto, rode o
+6. **Atualização do exe** (depois do merge na `main`): com o `Telinha.exe` da release aberto, rode o
    `release-windows` de novo (Actions → Run workflow na `main`); no app, "Verificar atualizações" baixa,
    troca o exe e reabre na versão nova. Quem tem a 0.1.1 instalada recebe a atualização sozinho.
-6. **Site novo**: com uma aba aberta, faça um deploy do site; em até 5 min (ou ao voltar para a aba)
+7. **Site novo**: com uma aba aberta, faça um deploy do site; em até 5 min (ou ao voltar para a aba)
    aparece o aviso "Há uma versão nova do Telinha" com o botão Atualizar.
 
 ## Limitações desta versão

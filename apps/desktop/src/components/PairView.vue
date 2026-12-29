@@ -23,7 +23,7 @@ async function pair() {
 </script>
 
 <template>
-  <section class="flex flex-1 flex-col justify-center gap-4">
+  <section class="mx-auto flex w-full max-w-md flex-1 flex-col justify-center gap-4">
     <div>
       <h1 class="text-lg font-semibold">Parear com o navegador</h1>
       <p class="mt-1 text-sm text-muted">

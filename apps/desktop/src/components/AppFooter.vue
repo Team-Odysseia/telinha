@@ -108,10 +108,6 @@ onBeforeUnmount(() => unlisten.forEach((u) => u()));
       >
         {{ result.text }}
       </span>
-    </div>
-
-    <div class="flex items-center gap-2">
-      <span class="min-w-0 truncate" :title="state.apiUrl">{{ state.apiUrl }}</span>
       <template v-if="state.paired">
         <template v-if="confirmUnpair">
           <span class="ml-auto shrink-0 text-text">Desparear este app?</span>
