@@ -24,6 +24,30 @@ test.afterEach(() => {
 
 const videoWidth = (page: Page) => page.locator("video").first().evaluate((v: HTMLVideoElement) => v.videoWidth);
 
+// Pico do áudio recebido (0 a 1) medido por ~1 s com WebAudio.
+const audioPeak = (page: Page) =>
+  page
+    .locator("video")
+    .first()
+    .evaluate(async (v: HTMLVideoElement) => {
+      const src = v.srcObject as MediaStream | null;
+      const tracks = src?.getAudioTracks() ?? [];
+      if (!tracks.length) return -1;
+      const ctx = new AudioContext();
+      await ctx.resume();
+      const an = ctx.createAnalyser();
+      ctx.createMediaStreamSource(new MediaStream(tracks)).connect(an);
+      const buf = new Float32Array(an.fftSize);
+      let peak = 0;
+      for (let i = 0; i < 20; i++) {
+        await new Promise((r) => setTimeout(r, 50));
+        an.getFloatTimeDomainData(buf);
+        for (const x of buf) peak = Math.max(peak, Math.abs(x));
+      }
+      await ctx.close();
+      return peak;
+    });
+
 test("app pareado transmite na sala do navegador", async ({ browser }) => {
   expect(existsSync(APP_BIN), `app não encontrado em ${APP_BIN}`).toBe(true);
   const a = await person(browser);
@@ -53,6 +77,8 @@ test("app pareado transmite na sala do navegador", async ({ browser }) => {
   await b.page.locator("[data-member]", { hasText: "ana" }).click();
   await expect.poll(() => videoWidth(b.page), { timeout: 30_000 }).toBe(1280);
   await expect(a.page.locator("[data-member]", { hasText: "ana" }).locator("[data-viewers]")).toHaveText("👁 1");
+  // O tom de 440 Hz do app chega com som (amplitude 0,3 na origem).
+  await expect.poll(() => audioPeak(b.page), { timeout: 30_000 }).toBeGreaterThan(0.1);
 
   // Fechar o app encerra a transmissão para todos.
   app.kill("SIGTERM");

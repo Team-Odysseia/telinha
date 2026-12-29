@@ -28,6 +28,9 @@ type Store interface {
 	GrantShare(ctx context.Context, lobbyID, deviceID, grantedBy uuid.UUID) error
 	RevokeShare(ctx context.Context, lobbyID, deviceID uuid.UUID) error
 	ListSharePermissions(ctx context.Context, lobbyID uuid.UUID) ([]uuid.UUID, error)
+	BlockShare(ctx context.Context, lobbyID, deviceID, blockedBy uuid.UUID) error
+	UnblockShare(ctx context.Context, lobbyID, deviceID uuid.UUID) error
+	ListShareBlocks(ctx context.Context, lobbyID uuid.UUID) ([]uuid.UUID, error)
 	AddLobbyBan(ctx context.Context, lobbyID, deviceID uuid.UUID, ip netip.Addr, bannedBy uuid.UUID) error
 	IsLobbyBanned(ctx context.Context, lobbyID, deviceID uuid.UUID) (bool, error)
 	IsGloballyBanned(ctx context.Context, deviceID uuid.UUID) (bool, error)
@@ -147,7 +150,7 @@ func (m *Manager) LobbyCreated(l lobby.Lobby) {
 	m.mu.Lock()
 	r, ok := m.rooms[l.Code]
 	if !ok {
-		r = newRoom(m, l, nil)
+		r = newRoom(m, l, nil, nil)
 		m.rooms[l.Code] = r
 	}
 	m.mu.Unlock()
@@ -179,12 +182,16 @@ func (m *Manager) room(ctx context.Context, code string) (*Room, *protocol.Error
 	if err != nil {
 		return nil, internalErr(err)
 	}
+	blocks, err := m.store.ListShareBlocks(ctx, l.ID)
+	if err != nil {
+		return nil, internalErr(err)
+	}
 
 	m.mu.Lock()
 	if existing := m.rooms[code]; existing != nil {
 		r = existing
 	} else {
-		r = newRoom(m, l, perms)
+		r = newRoom(m, l, perms, blocks)
 		m.rooms[code] = r
 	}
 	m.mu.Unlock()

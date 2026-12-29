@@ -12,6 +12,13 @@ const pairOpen = ref(false);
 
 // Transmitindo por qualquer caminho (o app publica em nome deste navegador).
 const myStream = computed(() => (store.you ? media.streamOf(store.you) : null));
+// Por que não dá para transmitir agora (null: dá).
+const blocked = computed(() => {
+  if (!store.me?.canShare) return "Sem permissão para transmitir";
+  const other = Object.values(media.streams).find((s) => s.memberId !== store.you);
+  if (other) return `${store.members.find((m) => m.id === other.memberId)?.nickname ?? "Alguém"} está transmitindo`;
+  return null;
+});
 
 function transmit() {
   if (!store.appOnline) {
@@ -38,6 +45,7 @@ function unpair() {
     >
       Parar transmissão
     </button>
+    <span v-else-if="!myStream && blocked" data-test="share-blocked" class="text-sm text-muted">{{ blocked }}</span>
     <button v-else-if="!myStream" class="rounded-lg bg-accent px-3 py-1.5 text-sm font-semibold text-bg" @click="transmit">
       Transmitir
     </button>

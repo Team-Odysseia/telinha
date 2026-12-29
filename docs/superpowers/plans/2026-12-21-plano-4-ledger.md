@@ -21,5 +21,11 @@ Final review: opus subagent (range 75b54e9..192fcef) — With fixes (0 Critical,
 Final: fixed I3 erro de banco despareia — TestAppTransientErrorDoesNotUnpair RED→GREEN, suite ok
 Final: fixed I4 várias abas → sala errada — TestAppStartRoutesByLobbyCode, TestAppDisconnectedFindsStreamInAnyRoom, TestPresenceOfMostRecentRoom RED→GREEN
 Final: fixed I6 troca de dono não avisava o app — TestChangedOnOwnerChange RED→GREEN
-Final: EM ANDAMENTO (commit f9c5561, compila, sem verificação): I1 generation no controller, I2 prazo de leitura + PC Failed, I5 ignora stream_not_found sem waiter, M5 confirmação de deep link (falta UI), M7 (falta).
-Final: retomar por docs/superpowers/plans/proximos/01-fechar-plano-4.md
+Final: fixed I1 mutex do publicador durante a negociação — controller.rs (generation, mutex curto, close em spawn_blocking); E2E app.spec ok
+Final: fixed I2 queda silenciosa de rede — client.rs (60 s sem mensagem → reconecta), publisher.rs (Failed → on_video_failed); verificação manual com Wi-Fi fica no roteiro de testes
+Final: fixed I5 erro útil sobrescrito — client.rs ignora stream_not_found sem ninguém esperando
+Final: fixed M5 deep link sem confirmação — Rust (ask_pair/confirm_pair/pending_pair) + UI inline "Trocar o pareamento?" em App.vue
+Final: fixed M7 fontes vazias após parear — App.vue recarrega fontes quando paired && connected
+Final: fixed "Desparear" sem window.confirm (confirmação inline); --autostart e fonte synthetic só com TELINHA_TEST_SOURCES=1 (M11)
+Final: verificação (2026-12-28) — cargo test 6 passed; go test -race ./... ok; vitest 91 passed; TELINHA_E2E_APP=1 TELINHA_E2E_MEDIA=1 playwright 28 passed (E2E_WEB_PORT=5174)
+Final: minors 1–4, 6, 8–10, 12–14 continuam em proximos/01-fechar-plano-4.md (deferidos)

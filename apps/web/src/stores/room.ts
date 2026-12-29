@@ -242,6 +242,8 @@ export const useRoomStore = defineStore("room", () => {
     transferOwner: (id: string) => send("transfer_owner", target(id)),
     grantShare: (id: string) => send("grant_share", target(id)),
     revokeShare: (id: string) => send("revoke_share", target(id)),
+    blockShare: (id: string) => send("block_share", target(id)),
+    unblockShare: (id: string) => send("unblock_share", target(id)),
     setSharePolicy: (policy: "everyone" | "permitted") => send("set_share_policy", { policy }),
     setPassword: (password: string | null) => send("set_password", { password }),
   };

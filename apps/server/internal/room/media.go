@@ -203,6 +203,10 @@ func (s *Session) streamStart(ctx context.Context, payload json.RawMessage, out 
 		r.mu.Unlock()
 		return protocol.NewError(protocol.ErrAlreadyStreaming, "Você já está transmitindo.").WithRef(protocol.RefPublish)
 	}
+	if other := r.busyLocked(s.id, false); other != nil {
+		r.mu.Unlock()
+		return roomBusyErr(other)
+	}
 	st := &stream{pub: out, id: uuid.NewString(), owner: s.id, videoMid: req.VideoMid, audioMid: req.AudioMid,
 		hasAudio: req.AudioMid != "", watchers: map[uuid.UUID]*watch{}}
 	r.streams[st.id] = st
@@ -266,7 +270,7 @@ func (s *Session) streamReady() *protocol.Error {
 	st.startedAt = r.mgr.clock.Now()
 	r.broadcast(protocol.Make(protocol.TypeStreamStarted, st.info()), uuid.Nil)
 	r.updateIdleLocked(st)
-	r.changedLocked(st.owner)
+	r.changedAllLocked() // os apps dos outros passam a mostrar "Fulano está transmitindo"
 	return nil
 }
 
@@ -311,7 +315,11 @@ func (r *Room) endStreamLocked(st *stream, reason string) {
 	if st.pub != nil {
 		st.pub.Send(ended)
 	}
-	r.changedLocked(st.owner)
+	if st.ready {
+		r.changedAllLocked()
+	} else {
+		r.changedLocked(st.owner)
+	}
 	var jobs []closeJob
 	if st.session != "" {
 		jobs = append(jobs, closeJob{st.session, st.publisherMids()})

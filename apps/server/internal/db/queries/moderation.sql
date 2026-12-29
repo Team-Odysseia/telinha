@@ -9,6 +9,17 @@ DELETE FROM lobby_share_permissions WHERE lobby_id = $1 AND device_id = $2;
 -- name: ListSharePermissions :many
 SELECT device_id FROM lobby_share_permissions WHERE lobby_id = $1;
 
+-- name: BlockShare :exec
+INSERT INTO lobby_share_blocks (lobby_id, device_id, blocked_by)
+VALUES ($1, $2, $3)
+ON CONFLICT DO NOTHING;
+
+-- name: UnblockShare :exec
+DELETE FROM lobby_share_blocks WHERE lobby_id = $1 AND device_id = $2;
+
+-- name: ListShareBlocks :many
+SELECT device_id FROM lobby_share_blocks WHERE lobby_id = $1;
+
 -- name: AddLobbyBan :exec
 INSERT INTO lobby_bans (lobby_id, device_id, ip, banned_by)
 VALUES ($1, $2, $3, $4);

@@ -12,8 +12,8 @@ import (
 )
 
 const createLobby = `-- name: CreateLobby :one
-INSERT INTO lobbies (code, name, owner_device_id, password_hash, max_members)
-VALUES ($1, $2, $3, $4, $5)
+INSERT INTO lobbies (code, name, owner_device_id, password_hash, max_members, share_policy)
+VALUES ($1, $2, $3, $4, $5, $6)
 RETURNING id, code, name, owner_device_id, password_hash, share_policy, max_members, created_at, deleted_at
 `
 
@@ -23,6 +23,7 @@ type CreateLobbyParams struct {
 	OwnerDeviceID *uuid.UUID
 	PasswordHash  *string
 	MaxMembers    int32
+	SharePolicy   string
 }
 
 func (q *Queries) CreateLobby(ctx context.Context, arg CreateLobbyParams) (Lobby, error) {
@@ -32,6 +33,7 @@ func (q *Queries) CreateLobby(ctx context.Context, arg CreateLobbyParams) (Lobby
 		arg.OwnerDeviceID,
 		arg.PasswordHash,
 		arg.MaxMembers,
+		arg.SharePolicy,
 	)
 	var i Lobby
 	err := row.Scan(

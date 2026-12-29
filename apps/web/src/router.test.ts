@@ -15,6 +15,11 @@ describe("router", () => {
     expect(res.params.code).toBe("ABCD2345");
   });
 
+  it("resolve /baixar", () => {
+    const r = createAppRouter(createMemoryHistory());
+    expect(r.resolve("/baixar").name).toBe("download");
+  });
+
   it("redireciona rotas desconhecidas para /", async () => {
     const r = createAppRouter(createMemoryHistory());
     await r.push("/qualquer");

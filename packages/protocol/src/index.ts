@@ -46,6 +46,14 @@ export const TypeRevokeShare = "revoke_share";
 /**
  * Tipos de mensagem enviados pelo cliente.
  */
+export const TypeBlockShare = "block_share"; // modo "todos": tira a pessoa da transmissão
+/**
+ * Tipos de mensagem enviados pelo cliente.
+ */
+export const TypeUnblockShare = "unblock_share"; // desfaz o block_share
+/**
+ * Tipos de mensagem enviados pelo cliente.
+ */
 export const TypeSetPassword = "set_password";
 /**
  * Tipos de mensagem enviados pelo cliente.
@@ -262,6 +270,10 @@ export const ErrBudgetLocked = "budget_locked";
 /**
  * Códigos de erro.
  */
+export const ErrRoomBusy = "room_busy"; // já tem alguém transmitindo na sala
+/**
+ * Códigos de erro.
+ */
 export const ErrAppOffline = "app_offline";
 /**
  * Códigos de erro.
@@ -325,13 +337,15 @@ export interface JoinRequest {
   password?: string;
 }
 /**
- * TargetRequest aponta para um membro (kick, ban, transfer_owner, grant/revoke_share).
+ * TargetRequest aponta para um membro (kick, ban, transfer_owner,
+ * grant/revoke_share, block/unblock_share, end_stream).
  */
 export interface TargetRequest {
   memberId: string;
 }
 /**
- * SetSharePolicyRequest muda quem pode transmitir.
+ * SetSharePolicyRequest muda quem pode transmitir: "everyone" (lista de
+ * bloqueio) ou "permitted" (lista de liberação).
  */
 export interface SetSharePolicyRequest {
   policy: string;
@@ -536,6 +550,10 @@ export interface AppLobby {
   nickname: string;
   canShare: boolean;
   streaming: boolean;
+  /**
+   * BusyBy é o apelido de quem já transmite na sala (vazio: ninguém, ou a própria pessoa).
+   */
+  busyBy?: string;
 }
 /**
  * AppState é o estado enviado ao app: pareado e em qual sala o navegador está.

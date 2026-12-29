@@ -4,49 +4,45 @@ import { useRoomStore } from "../stores/room";
 import { useMediaStore } from "../stores/media";
 import StreamTile from "./StreamTile.vue";
 
+// Só cabe uma transmissão por sala: a área mostra ela (assistindo ou não) ou o vazio.
 const room = useRoomStore();
 const media = useMediaStore();
 
-const watched = computed(() => Object.keys(media.watching));
-const others = computed(() =>
-  Object.values(media.streams).filter((s) => !media.watching[s.id] && s.memberId !== room.you),
-);
-const nameOf = (memberId: string) => room.members.find((m) => m.id === memberId)?.nickname ?? "…";
-const cols = computed(() => (watched.value.length <= 1 ? "grid-cols-1" : watched.value.length <= 4 ? "grid-cols-2" : "grid-cols-3"));
+const current = computed(() => Object.values(media.streams)[0] ?? null);
+const mine = computed(() => !!current.value && current.value.memberId === room.you);
+const watching = computed(() => (current.value && media.watching[current.value.id] ? current.value.id : null));
+const name = computed(() => room.members.find((m) => m.id === current.value?.memberId)?.nickname ?? "…");
 </script>
 
 <template>
   <div class="flex h-full min-h-0 flex-col gap-3">
-    <div v-if="watched.length" class="grid min-h-0 flex-1 gap-3" :class="cols">
-      <StreamTile v-for="id in watched" :key="id" :stream-id="id" />
-    </div>
+    <StreamTile v-if="watching" :key="watching" class="flex-1" :stream-id="watching" />
 
     <div
       v-else
       class="flex flex-1 flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-line text-center text-muted"
     >
       <span class="text-5xl">📺</span>
-      <template v-if="others.length">
-        <p class="text-lg">Clique numa transmissão para assistir</p>
+      <template v-if="current && mine">
+        <p class="text-lg">Você está transmitindo</p>
+        <p class="text-sm">👁 {{ current.viewers }} assistindo</p>
+      </template>
+      <template v-else-if="current">
+        <p class="text-lg"><span class="text-text">{{ name }}</span> está transmitindo</p>
+        <button
+          data-stream-button
+          class="rounded-xl bg-accent px-4 py-2 font-semibold text-bg"
+          @click="media.watch(current.id)"
+        >
+          Assistir <span class="font-normal">· 👁 {{ current.viewers }}</span>
+        </button>
       </template>
       <template v-else>
         <p class="text-lg">Ninguém transmitindo ainda</p>
-        <p class="max-w-sm text-sm">Quando alguém começar a compartilhar a tela pelo app do Telinha, a transmissão aparece aqui.</p>
+        <p class="max-w-sm text-sm">
+          Uma pessoa transmite por vez. Quando alguém começar a compartilhar a tela pelo app do Telinha, a transmissão aparece aqui.
+        </p>
       </template>
-    </div>
-
-    <div v-if="others.length" class="flex flex-wrap gap-2">
-      <button
-        v-for="s in others"
-        :key="s.id"
-        data-stream-button
-        class="flex items-center gap-2 rounded-xl border border-line bg-panel px-3 py-2 text-sm hover:bg-panel-2"
-        @click="media.watch(s.id)"
-      >
-        <span>🔴 {{ nameOf(s.memberId) }}</span>
-        <span class="text-muted">👁 {{ s.viewers }}</span>
-        <span class="text-accent-2">Assistir</span>
-      </button>
     </div>
   </div>
 </template>

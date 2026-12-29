@@ -40,6 +40,34 @@ test("dono expulsa", async ({ browser }) => {
   await expect(a.page.locator('[data-member]', { hasText: "bia" })).toHaveCount(0);
 });
 
+test("dono bloqueia e desbloqueia quem transmite", async ({ browser }) => {
+  const a = await person(browser);
+  const b = await person(browser);
+  const url = await createRoom(a.page, "Bloqueio", "ana");
+  await joinRoom(b.page, url, "bia");
+  await expect(b.page.getByRole("button", { name: "Transmitir", exact: true })).toBeVisible();
+
+  await a.page.locator("[data-member]", { hasText: "bia" }).click({ button: "right" });
+  await a.page.getByRole("menuitem", { name: "Bloquear de transmitir" }).click();
+  await expect(b.page.locator('[data-test="share-blocked"]')).toHaveText("Sem permissão para transmitir");
+
+  await a.page.locator("[data-member]", { hasText: "bia" }).click({ button: "right" });
+  await a.page.getByRole("menuitem", { name: "Desbloquear" }).click();
+  await expect(b.page.getByRole("button", { name: "Transmitir", exact: true })).toBeVisible();
+});
+
+test("sala criada no modo lista de liberação", async ({ browser }) => {
+  const a = await person(browser);
+  const b = await person(browser);
+  const url = await createRoom(a.page, "Liberação", "ana", "", true);
+  await joinRoom(b.page, url, "bia");
+  await expect(b.page.locator('[data-test="share-blocked"]')).toHaveText("Sem permissão para transmitir");
+
+  await a.page.locator("[data-member]", { hasText: "bia" }).click({ button: "right" });
+  await a.page.getByRole("menuitem", { name: "Liberar para transmitir" }).click();
+  await expect(b.page.getByRole("button", { name: "Transmitir", exact: true })).toBeVisible();
+});
+
 test("link de sala morta", async ({ browser }) => {
   const a = await person(browser);
   const b = await person(browser);

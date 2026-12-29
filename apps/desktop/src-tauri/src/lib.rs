@@ -1,8 +1,10 @@
+mod audio;
 mod capture;
 mod client;
 mod controller;
 mod protocol;
 mod publisher;
+mod updater;
 
 use std::sync::Arc;
 
@@ -42,8 +44,23 @@ async fn list_sources() -> Result<Vec<Source>, String> {
 }
 
 #[tauri::command]
-async fn start_stream(source_id: String, ctrl: Ctrl<'_>) -> Result<(), String> {
-    ctrl.inner().start_stream(source_id).await
+async fn start_stream(source_id: String, audio: Option<audio::AudioChoice>, ctrl: Ctrl<'_>) -> Result<(), String> {
+    ctrl.inner().start_stream(source_id, audio.unwrap_or_default()).await
+}
+
+#[tauri::command]
+async fn list_audio_apps() -> Result<Vec<audio::AudioApp>, String> {
+    tauri::async_runtime::spawn_blocking(audio::list_apps).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_audio_exclude(ctrl: Ctrl<'_>) -> Vec<String> {
+    ctrl.audio_exclude()
+}
+
+#[tauri::command]
+fn set_audio_exclude(list: Vec<String>, ctrl: Ctrl<'_>) {
+    ctrl.set_audio_exclude(list)
 }
 
 #[tauri::command]
@@ -58,6 +75,26 @@ async fn confirm_pair(accept: bool, ctrl: Ctrl<'_>) -> Result<(), String> {
         Some(code) if accept => ctrl.inner().pair(&code).await,
         _ => Ok(()),
     }
+}
+
+/// Versão nova já baixada (None: nenhuma).
+#[tauri::command]
+fn pending_update(pending: State<'_, Arc<updater::Pending>>) -> Option<String> {
+    pending.version()
+}
+
+/// Instala a versão baixada; o app fecha e reabre atualizado.
+#[tauri::command]
+async fn install_update(app: AppHandle, ctrl: Ctrl<'_>) -> Result<(), String> {
+    ctrl.inner().stop_stream().await;
+    let pending = app.state::<Arc<updater::Pending>>().inner().clone();
+    pending.install(&app).map(|_| ())
+}
+
+/// Pedido de pareamento por link que chegou antes de a interface ouvir o evento.
+#[tauri::command]
+async fn pending_pair(ctrl: Ctrl<'_>) -> Result<Option<String>, String> {
+    Ok(ctrl.pending_pair())
 }
 
 fn pair_from_links(ctrl: &Arc<Controller>, links: impl IntoIterator<Item = String>) {
@@ -80,6 +117,10 @@ fn pair_from_links(ctrl: &Arc<Controller>, links: impl IntoIterator<Item = Strin
     }
 }
 
+/// Log no stderr e, depois de abrir, em <pasta de logs do app>/telinha.log
+/// (no Windows o app não tem console; é o que um amigo manda quando algo dá errado).
+static LOG_FILE: std::sync::OnceLock<std::sync::Mutex<std::fs::File>> = std::sync::OnceLock::new();
+
 struct StderrLog;
 impl log::Log for StderrLog {
     fn enabled(&self, m: &log::Metadata) -> bool {
@@ -88,9 +129,27 @@ impl log::Log for StderrLog {
     fn log(&self, r: &log::Record) {
         if self.enabled(r.metadata()) && r.target().starts_with("telinha") {
             eprintln!("[telinha] {} {}", r.level(), r.args());
+            if let Some(f) = LOG_FILE.get() {
+                use std::io::Write;
+                let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+                let _ = writeln!(f.lock().unwrap(), "{secs} {} {}", r.level(), r.args());
+            }
         }
     }
     fn flush(&self) {}
+}
+
+fn open_log_file(app: &AppHandle) {
+    let Ok(dir) = app.path().app_log_dir() else { return };
+    let _ = std::fs::create_dir_all(&dir);
+    let path = dir.join("telinha.log");
+    // Recomeça quando passa de 2 MB.
+    if std::fs::metadata(&path).map(|m| m.len() > 2_000_000).unwrap_or(false) {
+        let _ = std::fs::remove_file(&path);
+    }
+    if let Ok(f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+        let _ = LOG_FILE.set(std::sync::Mutex::new(f));
+    }
 }
 
 fn tray(app: &AppHandle) -> tauri::Result<()> {
@@ -108,7 +167,18 @@ fn tray(app: &AppHandle) -> tauri::Result<()> {
                 let c = app.state::<Arc<Controller>>().inner().clone();
                 tauri::async_runtime::spawn(async move { c.stop_stream().await });
             }
-            "quit" => app.exit(0),
+            "quit" => {
+                // Sair pela bandeja instala a atualização baixada, se houver.
+                let app = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    app.state::<Arc<Controller>>().inner().stop_stream().await;
+                    let pending = app.state::<Arc<updater::Pending>>().inner().clone();
+                    if let Err(e) = pending.install(&app) {
+                        log::warn!("atualização: {e}");
+                    }
+                    app.exit(0);
+                });
+            }
             _ => {}
         })
         .build(app)?;
@@ -121,7 +191,8 @@ pub fn run() {
     let args: Vec<String> = std::env::args().collect();
     let arg = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1).cloned());
     let pair_code = arg("--pair");
-    let autostart = arg("--autostart");
+    // Só para o E2E: fora do modo de teste, o app nunca começa a transmitir sozinho.
+    let autostart = arg("--autostart").filter(|_| capture::test_sources());
 
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
@@ -131,7 +202,10 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_store::Builder::new().build())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(move |app| {
+            open_log_file(app.handle());
+            log::info!("Telinha {}", app.package_info().version);
             let ctrl = Controller::new(app.handle().clone(), API_URL.to_string(), autostart.clone());
             app.manage(ctrl.clone());
             let c = ctrl.clone();
@@ -150,6 +224,7 @@ pub fn run() {
                 });
             }
             tray(app.handle())?;
+            updater::spawn(app.handle().clone());
             log::info!("backend: {API_URL}");
             tauri::async_runtime::spawn(client::run(ctrl));
             Ok(())
@@ -160,7 +235,7 @@ pub fn run() {
                 api.prevent_close();
             }
         })
-        .invoke_handler(tauri::generate_handler![get_state, pair, confirm_pair, unpair, list_sources, start_stream, stop_stream])
+        .invoke_handler(tauri::generate_handler![get_state, pair, confirm_pair, pending_pair, pending_update, install_update, unpair, list_sources, start_stream, stop_stream, list_audio_apps, get_audio_exclude, set_audio_exclude])
         .build(tauri::generate_context!())
         .expect("erro ao iniciar o Telinha");
     app.run(|app, ev| {

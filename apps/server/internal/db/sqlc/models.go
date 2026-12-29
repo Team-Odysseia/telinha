@@ -58,6 +58,13 @@ type LobbyBan struct {
 	CreatedAt pgtype.Timestamptz
 }
 
+type LobbyShareBlock struct {
+	LobbyID   uuid.UUID
+	DeviceID  uuid.UUID
+	BlockedBy uuid.UUID
+	CreatedAt pgtype.Timestamptz
+}
+
 type LobbySharePermission struct {
 	LobbyID   uuid.UUID
 	DeviceID  uuid.UUID

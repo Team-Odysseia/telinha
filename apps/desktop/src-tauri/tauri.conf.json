@@ -27,19 +27,50 @@
   },
   "plugins": {
     "deep-link": {
-      "desktop": { "schemes": ["telinha"] }
+      "desktop": {
+        "schemes": [
+          "telinha"
+        ]
+      }
+    },
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEFCQThCRjg3MTBCOEJEMkQKUldRdHZiZ1FoNytvcTRvYUNZUGpDWU9TWDBYUkJJVkQ0YnJ5RXZLdmF1eGNUOG95VGNRMGZJN0sK",
+      "endpoints": [
+        "https://github.com/Team-Odysseia/telinha/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
     }
   },
   "bundle": {
     "active": true,
-    "targets": ["app", "dmg"],
+    "targets": [
+      "app",
+      "dmg"
+    ],
     "category": "Utility",
     "shortDescription": "Transmita sua tela para os amigos",
-    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
     "macOS": {
       "minimumSystemVersion": "13.0",
       "signingIdentity": "-",
       "infoPlist": "Info.plist"
+    },
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": [
+          "PortugueseBR"
+        ],
+        "displayLanguageSelector": false
+      }
     }
   }
 }

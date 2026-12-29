@@ -28,10 +28,6 @@ const videoWidth = (page: Page, nth = 0) =>
     .nth(nth)
     .evaluate((v: HTMLVideoElement) => v.videoWidth);
 
-function tileOf(page: Page, nick: string) {
-  return page.locator("div.group", { hasText: nick });
-}
-
 test("assiste em 720p e troca para 360p", async ({ browser }) => {
   const a = await person(publisherBrowser);
   const b = await person(browser);
@@ -48,26 +44,22 @@ test("assiste em 720p e troca para 360p", async ({ browser }) => {
   await expect(b.page.locator("[data-layer]")).toHaveText("360p");
 });
 
-test("grade com duas transmissões fica em 360p", async ({ browser }) => {
+test("só uma transmissão por sala", async ({ browser }) => {
   const a = await person(publisherBrowser);
-  const b = await person(publisherBrowser);
-  const c = await person(browser);
-  const url = await createRoom(a.page, "Grade", "ana");
+  const b = await person(browser);
+  const url = await createRoom(a.page, "Uma só", "ana");
   await joinRoom(b.page, url, "bia");
-  await expect(b.page.locator("[data-member]", { hasText: "bia" })).toBeVisible();
   await startTestStream(a.page);
-  await startTestStream(b.page);
 
-  await joinRoom(c.page, url, "cau");
-  await c.page.locator("[data-member]", { hasText: "ana" }).click();
-  await c.page.locator("[data-member]", { hasText: "bia" }).click();
-  await expect(c.page.locator("video")).toHaveCount(2);
-  await expect.poll(() => videoWidth(c.page, 0), { timeout: 20_000 }).toBe(640);
-  await expect.poll(() => videoWidth(c.page, 1), { timeout: 20_000 }).toBe(640);
+  // Quem chega vê quem está transmitindo e não consegue começar outra.
+  await expect(b.page.locator('[data-test="share-blocked"]')).toHaveText("ana está transmitindo");
+  await expect(b.page.getByRole("button", { name: "Transmitir (teste)" })).toHaveCount(0);
+  await b.page.getByRole("button", { name: /Assistir/ }).click();
+  await expect.poll(() => videoWidth(b.page), { timeout: 20_000 }).toBe(1280);
 
-  await tileOf(c.page, "bia").getByRole("button", { name: "Fechar" }).click();
-  await expect(c.page.locator("video")).toHaveCount(1);
-  await expect.poll(() => videoWidth(c.page, 0), { timeout: 15_000 }).toBe(1280);
+  // Acabou: a vez fica livre.
+  await a.page.getByRole("button", { name: "Parar transmissão" }).click();
+  await expect(b.page.getByRole("button", { name: "Transmitir (teste)" })).toBeVisible();
 });
 
 test("fim da transmissão avisa quem assiste", async ({ browser }) => {

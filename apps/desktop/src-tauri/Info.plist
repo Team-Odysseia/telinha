@@ -4,6 +4,8 @@
 <dict>
   <key>NSScreenCaptureUsageDescription</key>
   <string>O Telinha precisa gravar a tela para transmitir para a sua sala.</string>
+  <key>NSAudioCaptureUsageDescription</key>
+  <string>O Telinha captura o áudio dos apps que você transmite (sem a call do Discord).</string>
   <key>NSMicrophoneUsageDescription</key>
   <string>O Telinha pode transmitir o áudio do computador.</string>
 </dict>

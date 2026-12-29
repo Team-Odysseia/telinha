@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref } from "vue";
 import { useRouter } from "vue-router";
-import { ApiError, createLobby } from "../lib/api";
+import { ApiError, createLobby, type SharePolicy } from "../lib/api";
 import { getNickname, setNickname, validateNickname } from "../lib/device";
 import { useToast } from "../lib/toast";
 import { useRoomStore } from "../stores/room";
@@ -12,6 +12,7 @@ const { show } = useToast();
 const name = ref("");
 const nickname = ref(getNickname());
 const password = ref("");
+const sharePolicy = ref<SharePolicy>("everyone");
 const busy = ref(false);
 const error = ref<string | null>(null);
 
@@ -40,7 +41,9 @@ async function create() {
   }
   busy.value = true;
   try {
-    const code = await createLobby({ name: n, nickname: nickname.value.trim(), password: password.value || undefined });
+    const code = await createLobby({ name: n, nickname: nickname.value.trim(), password: password.value || undefined,
+      sharePolicy: sharePolicy.value,
+    });
     setNickname(nickname.value);
     if (password.value) room.rememberPassword(code, password.value);
     await router.push({ name: "lobby", params: { code } });
@@ -77,6 +80,17 @@ async function create() {
         <input v-model="password" name="password" type="password" autocomplete="new-password"
           class="rounded-lg border border-line bg-panel-2 px-3 py-2 outline-none focus:border-accent" />
       </label>
+      <fieldset class="flex flex-col gap-1.5 text-sm">
+        <legend class="mb-1 text-muted">Quem pode transmitir</legend>
+        <label class="flex items-center gap-2">
+          <input v-model="sharePolicy" type="radio" name="sharePolicy" value="everyone" />
+          Todos (você bloqueia quem quiser)
+        </label>
+        <label class="flex items-center gap-2">
+          <input v-model="sharePolicy" type="radio" name="sharePolicy" value="permitted" />
+          Só você (você libera quem quiser)
+        </label>
+      </fieldset>
       <p v-if="error" class="text-sm text-danger">{{ error }}</p>
       <button type="submit" :disabled="busy"
         class="rounded-lg bg-accent px-4 py-2 font-semibold text-bg transition hover:bg-accent-2 disabled:opacity-50">

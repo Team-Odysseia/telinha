@@ -32,3 +32,9 @@ Nenhuma bloqueia o uso. Entram quando tocar no código vizinho ou numa rodada de
 
 ## Teste instável
 - `salas.spec.ts › cria sala e outra pessoa entra pelo link` falhou 1 vez no Firefox sob a carga do E2E de mídia (rodada seguinte 28/28).
+
+## Fora por enquanto (revisão de 2026-12-28)
+- **Linux** (X11 + PulseAudio e Wayland): abordagem registrada no histórico do git (`proximos/04-linux.md`, removido
+  no commit da revisão). Áudio: `libpulse-binding` por `sink-input`; vídeo: `DesktopCapturer` no X11.
+- **Miniaturas das transmissões**: com uma transmissão por sala, deixam de fazer sentido.
+- **Build e release do Mac no CI** e Apple Silicon (o Mac é só para o usuário, com build local).

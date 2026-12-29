@@ -25,6 +25,9 @@ pub struct AppLobby {
     pub nickname: String,
     pub can_share: bool,
     pub streaming: bool,
+    /// Apelido de quem já transmite na sala (só cabe uma transmissão por vez).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub busy_by: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq)]
@@ -99,7 +102,11 @@ mod tests {
     #[test]
     fn app_state_com_e_sem_sala() {
         let s: AppState = serde_json::from_value(json!({"paired": true, "lobby": {"code": "SALA0001", "name": "S", "nickname": "ana", "canShare": true, "streaming": false}})).unwrap();
-        assert_eq!(s.lobby.unwrap().can_share, true);
+        let l = s.lobby.unwrap();
+        assert_eq!(l.can_share, true);
+        assert_eq!(l.busy_by, None);
+        let s: AppState = serde_json::from_value(json!({"paired": true, "lobby": {"code": "SALA0001", "name": "S", "nickname": "ana", "canShare": true, "streaming": false, "busyBy": "bia"}})).unwrap();
+        assert_eq!(s.lobby.unwrap().busy_by.as_deref(), Some("bia"));
         let s: AppState = serde_json::from_value(json!({"paired": true, "lobby": null})).unwrap();
         assert!(s.lobby.is_none());
         let s: AppState = serde_json::from_value(json!({"paired": false})).unwrap();

@@ -9,12 +9,14 @@ use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_store::StoreExt;
 use tokio::sync::Notify;
 
+use crate::audio::{self, AudioChoice};
 use crate::client::Link;
 use crate::protocol::{AppLobby, Envelope, normalize_code};
 use crate::publisher::Publisher;
 
 const STORE: &str = "telinha.json";
 const TOKEN_KEY: &str = "appToken";
+const EXCLUDE_KEY: &str = "audioExclude";
 
 #[derive(Debug, Clone, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
@@ -28,6 +30,8 @@ pub struct UiState {
     pub viewers: u32,
     pub idle_warning: Option<u32>,
     pub error: Option<String>,
+    /// Aviso que não impede a transmissão (ex.: sem áudio).
+    pub warning: Option<String>,
     pub api_url: String,
 }
 
@@ -107,6 +111,24 @@ impl Controller {
             st.clone()
         };
         let _ = self.app.emit("state", s);
+    }
+
+    /// Apps de voz excluídos do áudio do "sistema" (editável nas configurações).
+    pub fn audio_exclude(&self) -> Vec<String> {
+        self.app
+            .store(STORE)
+            .ok()
+            .and_then(|s| s.get(EXCLUDE_KEY))
+            .and_then(|v| serde_json::from_value::<Vec<String>>(v).ok())
+            .unwrap_or_else(|| audio::DEFAULT_EXCLUDE.iter().map(|s| s.to_string()).collect())
+    }
+
+    pub fn set_audio_exclude(&self, list: Vec<String>) {
+        let list: Vec<String> = list.into_iter().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+        if let Ok(store) = self.app.store(STORE) {
+            store.set(EXCLUDE_KEY, json!(list));
+            let _ = store.save();
+        }
     }
 
     pub fn token(&self) -> Option<String> {
@@ -204,7 +226,7 @@ impl Controller {
             if self.snapshot().streaming == "idle" {
                 let me = self.clone();
                 tauri::async_runtime::spawn(async move {
-                    if let Err(e) = me.start_stream(src).await {
+                    if let Err(e) = me.start_stream(src, AudioChoice::Auto).await {
                         log::warn!("autostart: {e}");
                     }
                 });
@@ -251,12 +273,15 @@ impl Controller {
     }
 
     /// Começa a transmitir a fonte na sala pedida pelo navegador.
-    pub async fn start_stream(self: &Arc<Self>, source_id: String) -> Result<(), String> {
+    pub async fn start_stream(self: &Arc<Self>, source_id: String, audio_choice: AudioChoice) -> Result<(), String> {
         let link = self.link.lock().unwrap().clone().ok_or("Sem conexão com o servidor.")?;
         let st = self.snapshot();
         let lobby = st.lobby.ok_or("Entre numa sala pelo navegador.")?;
         if !lobby.can_share {
             return Err("Você não tem permissão para transmitir nesta sala.".into());
+        }
+        if let Some(other) = &lobby.busy_by {
+            return Err(format!("{other} já está transmitindo."));
         }
         if st.streaming != "idle" {
             return Err("Você já está transmitindo.".into());
@@ -267,13 +292,20 @@ impl Controller {
             s.streaming = "starting".into();
             s.source = Some(source_id.clone());
             s.error = None;
+            s.warning = None;
         });
+        let exclude = self.audio_exclude();
+        let src = source_id.clone();
+        let plan = tauri::async_runtime::spawn_blocking(move || audio::plan(&audio_choice, &src, &exclude, audio::window_app))
+            .await
+            .unwrap_or(audio::Plan::None);
         let me = self.clone();
         let on_fail = move || {
             tauri::async_runtime::spawn(async move { me.on_video_failed(my).await });
         };
-        match Publisher::start(&self.factory, &link, &source_id, &code, on_fail).await {
+        match Publisher::start(&self.factory, &link, &source_id, plan, &code, on_fail).await {
             Ok(p) => {
+                let warning = p.audio_warning.clone();
                 let mut slot = self.publisher.lock().unwrap();
                 if self.generation.load(Ordering::SeqCst) != my {
                     p.close(); // acabou enquanto conectava
@@ -286,6 +318,7 @@ impl Controller {
                     s.streaming = "live".into();
                     s.viewers = 0;
                     s.idle_warning = None;
+                    s.warning = warning;
                 });
                 Ok(())
             }
@@ -327,6 +360,10 @@ impl Controller {
         *self.pending_pair.lock().unwrap() = Some(code.clone());
         show_window(&self.app);
         let _ = self.app.emit("pair-confirm", code);
+    }
+
+    pub fn pending_pair(&self) -> Option<String> {
+        self.pending_pair.lock().unwrap().clone()
     }
 
     pub fn take_pending_pair(&self) -> Option<String> {

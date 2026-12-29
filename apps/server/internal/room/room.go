@@ -33,7 +33,8 @@ type Room struct {
 	mu         sync.Mutex
 	lobby      lobby.Lobby
 	members    map[uuid.UUID]*member
-	granted    map[uuid.UUID]bool
+	granted    map[uuid.UUID]bool      // lista de liberação (modo permitted)
+	blocked    map[uuid.UUID]bool      // lista de bloqueio (modo everyone)
 	recentLeft map[uuid.UUID]time.Time // quem saiu sozinho, para a tolerância de reconexão
 	streams    map[string]*stream
 	byOwner    map[uuid.UUID]*stream
@@ -43,11 +44,15 @@ type Room struct {
 	joinSeq    uint64
 }
 
-func newRoom(m *Manager, l lobby.Lobby, perms []uuid.UUID) *Room {
-	r := &Room{mgr: m, lobby: l, members: map[uuid.UUID]*member{}, granted: map[uuid.UUID]bool{}, recentLeft: map[uuid.UUID]time.Time{},
+func newRoom(m *Manager, l lobby.Lobby, perms, blocks []uuid.UUID) *Room {
+	r := &Room{mgr: m, lobby: l, members: map[uuid.UUID]*member{}, granted: map[uuid.UUID]bool{},
+		blocked: map[uuid.UUID]bool{}, recentLeft: map[uuid.UUID]time.Time{},
 		streams: map[string]*stream{}, byOwner: map[uuid.UUID]*stream{}}
 	for _, id := range perms {
 		r.granted[id] = true
+	}
+	for _, id := range blocks {
+		r.blocked[id] = true
 	}
 	return r
 }
@@ -71,8 +76,35 @@ func (r *Room) isOwner(id uuid.UUID) bool {
 	return r.lobby.OwnerDeviceID != nil && *r.lobby.OwnerDeviceID == id
 }
 
+// canShare: o dono sempre; no modo "todos", quem não está bloqueado; no modo
+// "só quem tem permissão", quem foi liberado. As duas listas sobrevivem à troca de modo.
 func (r *Room) canShare(id uuid.UUID) bool {
-	return r.isOwner(id) || r.lobby.SharePolicy == lobby.PolicyEveryone || r.granted[id]
+	if r.isOwner(id) {
+		return true
+	}
+	if r.lobby.SharePolicy == lobby.PolicyEveryone {
+		return !r.blocked[id]
+	}
+	return r.granted[id]
+}
+
+// busyLocked devolve quem já transmite (ou está começando a transmitir) na
+// sala, se não for self. Só cabe uma transmissão por sala.
+func (r *Room) busyLocked(self uuid.UUID, onlyReady bool) *member {
+	for id, st := range r.byOwner {
+		if id == self || (onlyReady && !st.ready) {
+			continue
+		}
+		if m := r.members[id]; m != nil {
+			return m
+		}
+		return &member{id: id, nickname: "Alguém"}
+	}
+	return nil
+}
+
+func roomBusyErr(m *member) *protocol.Error {
+	return protocol.NewError(protocol.ErrRoomBusy, m.nickname+" já está transmitindo.").WithRef(protocol.RefPublish)
 }
 
 func (r *Room) view(m *member, viewer uuid.UUID) protocol.Member {

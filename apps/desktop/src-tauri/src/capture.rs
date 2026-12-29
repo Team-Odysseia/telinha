@@ -33,7 +33,7 @@ pub fn fit_720(w: i32, h: i32) -> (i32, i32) {
     (tw, th)
 }
 
-fn test_sources() -> bool {
+pub fn test_sources() -> bool {
     std::env::var("TELINHA_TEST_SOURCES").as_deref() == Ok("1")
 }
 
@@ -89,7 +89,7 @@ pub fn start(source_id: &str, video: NativeVideoSource) -> Result<Capture> {
     let thread = std::thread::Builder::new()
         .name("telinha-capture".into())
         .spawn(move || {
-            if id == "synthetic" {
+            if id == "synthetic" && test_sources() {
                 let _ = ready_tx.send(Ok(()));
                 synthetic(video, flag);
                 return;

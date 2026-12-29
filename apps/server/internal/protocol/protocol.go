@@ -22,6 +22,8 @@ const (
 	TypeSetSharePolicy = "set_share_policy"
 	TypeGrantShare     = "grant_share"
 	TypeRevokeShare    = "revoke_share"
+	TypeBlockShare     = "block_share"   // modo "todos": tira a pessoa da transmissão
+	TypeUnblockShare   = "unblock_share" // desfaz o block_share
 	TypeSetPassword    = "set_password"
 
 	TypeICERequest  = "ice_request"
@@ -101,6 +103,7 @@ const (
 	ErrStreamNotFound   = "stream_not_found"
 	ErrMediaUnavailable = "media_unavailable"
 	ErrBudgetLocked     = "budget_locked"
+	ErrRoomBusy         = "room_busy" // já tem alguém transmitindo na sala
 
 	ErrAppOffline   = "app_offline"
 	ErrNotInLobby   = "not_in_lobby"
@@ -132,12 +135,14 @@ type JoinRequest struct {
 	Password    *string `json:"password,omitempty"`
 }
 
-// TargetRequest aponta para um membro (kick, ban, transfer_owner, grant/revoke_share).
+// TargetRequest aponta para um membro (kick, ban, transfer_owner,
+// grant/revoke_share, block/unblock_share, end_stream).
 type TargetRequest struct {
 	MemberID string `json:"memberId"`
 }
 
-// SetSharePolicyRequest muda quem pode transmitir.
+// SetSharePolicyRequest muda quem pode transmitir: "everyone" (lista de
+// bloqueio) ou "permitted" (lista de liberação).
 type SetSharePolicyRequest struct {
 	Policy string `json:"policy"`
 }
@@ -335,6 +340,8 @@ type AppLobby struct {
 	Nickname  string `json:"nickname"`
 	CanShare  bool   `json:"canShare"`
 	Streaming bool   `json:"streaming"`
+	// BusyBy é o apelido de quem já transmite na sala (vazio: ninguém, ou a própria pessoa).
+	BusyBy string `json:"busyBy,omitempty"`
 }
 
 // AppState é o estado enviado ao app: pareado e em qual sala o navegador está.

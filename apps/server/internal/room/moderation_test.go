@@ -38,6 +38,8 @@ func TestNonOwnerCannotModerate(t *testing.T) {
 		protocol.TypeSetSharePolicy: protocol.SetSharePolicyRequest{Policy: "permitted"},
 		protocol.TypeGrantShare:     target(a),
 		protocol.TypeRevokeShare:    target(a),
+		protocol.TypeBlockShare:     target(c),
+		protocol.TypeUnblockShare:   target(c),
 		protocol.TypeSetPassword:    protocol.SetPasswordRequest{Password: &pw},
 	}
 	for typ, payload := range msgs {

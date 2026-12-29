@@ -134,6 +134,44 @@ func TestStoreSharePermissions(t *testing.T) {
 	}
 }
 
+func TestStoreShareBlocks(t *testing.T) {
+	pool := testutil.NewPool(t)
+	s := lobby.NewPgStore(pool)
+	ctx := context.Background()
+	owner, d1 := newDevice(t, pool), newDevice(t, pool)
+	l := newLobby(t, s, owner)
+
+	for i := 0; i < 2; i++ {
+		if err := s.BlockShare(ctx, l.ID, d1, owner); err != nil {
+			t.Fatalf("Block %d: %v", i, err)
+		}
+	}
+	ids, err := s.ListShareBlocks(ctx, l.ID)
+	if err != nil || len(ids) != 1 || ids[0] != d1 {
+		t.Fatalf("List = %v, %v", ids, err)
+	}
+	if err := s.UnblockShare(ctx, l.ID, d1); err != nil {
+		t.Fatal(err)
+	}
+	if ids, _ := s.ListShareBlocks(ctx, l.ID); len(ids) != 0 {
+		t.Fatalf("depois de Unblock: %v", ids)
+	}
+}
+
+func TestStoreCreateWithPolicy(t *testing.T) {
+	pool := testutil.NewPool(t)
+	s := lobby.NewPgStore(pool)
+	owner := newDevice(t, pool)
+	l, err := s.Create(context.Background(), lobby.CreateParams{Name: "x", OwnerDeviceID: owner, MaxMembers: 15, SharePolicy: lobby.PolicyPermitted})
+	if err != nil || l.SharePolicy != lobby.PolicyPermitted {
+		t.Fatalf("Create = %+v, %v", l, err)
+	}
+	l, err = s.Create(context.Background(), lobby.CreateParams{Name: "y", OwnerDeviceID: owner, MaxMembers: 15})
+	if err != nil || l.SharePolicy != lobby.PolicyEveryone {
+		t.Fatalf("padrão = %+v, %v", l, err)
+	}
+}
+
 func TestStoreOwnerPolicyPassword(t *testing.T) {
 	pool := testutil.NewPool(t)
 	s := lobby.NewPgStore(pool)

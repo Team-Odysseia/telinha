@@ -58,3 +58,25 @@ export function waitConnected(pc: RTCPeerConnection, timeoutMs = 15_000): Promis
     pc.addEventListener("connectionstatechange", check);
   });
 }
+
+/**
+ * Pede Opus estéreo (o padrão do WebRTC é mono de voz): acrescenta stereo=1 e
+ * sprop-stereo=1 no fmtp do Opus. Sem Opus no SDP, devolve igual.
+ */
+export function opusStereo(sdp: string): string {
+  const m = /^a=rtpmap:(\d+) opus\/48000/im.exec(sdp);
+  if (!m) return sdp;
+  const prefix = `a=fmtp:${m[1]} `;
+  return sdp
+    .split("\r\n")
+    .map((line) => {
+      if (!line.startsWith(prefix)) return line;
+      const params = line
+        .slice(prefix.length)
+        .split(";")
+        .map((p) => p.trim())
+        .filter((p) => p && !/^(stereo|sprop-stereo)=/.test(p));
+      return prefix + [...params, "stereo=1", "sprop-stereo=1"].join(";");
+    })
+    .join("\r\n");
+}

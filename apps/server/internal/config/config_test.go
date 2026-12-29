@@ -49,3 +49,21 @@ func TestLoadAllowedOrigins(t *testing.T) {
 		t.Errorf("AllowedOrigins = %v", cfg.AllowedOrigins)
 	}
 }
+
+func TestLoadRejectsBudgetLockAboveFreeTier(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://x")
+	t.Setenv("BUDGET_FREE_GB", "1000")
+	t.Setenv("BUDGET_LOCK_GB", "1200")
+	if _, err := Load(); err == nil {
+		t.Fatal("trava acima da cota grátis deveria falhar")
+	}
+	t.Setenv("BUDGET_LOCK_GB", "0")
+	if _, err := Load(); err == nil {
+		t.Fatal("trava zero deveria falhar")
+	}
+	t.Setenv("BUDGET_LOCK_GB", "900")
+	t.Setenv("BUDGET_WARN_PERCENT", "120")
+	if _, err := Load(); err == nil {
+		t.Fatal("aviso acima de 100% deveria falhar")
+	}
+}

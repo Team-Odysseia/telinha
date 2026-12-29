@@ -65,7 +65,7 @@ function run(action: () => void) {
       <span v-if="m.id === store.you" class="text-muted">(você)</span>
       <span v-if="streamFor(m.id)" data-viewers class="text-xs text-muted" title="Assistindo">👁 {{ streamFor(m.id)!.viewers }}</span>
       <span
-        v-if="permitted"
+        v-if="permitted || !m.canShare"
         class="ml-auto text-xs"
         :class="m.canShare ? 'text-ok' : 'text-muted'"
         :title="m.canShare ? 'Pode transmitir' : 'Não pode transmitir'"
@@ -75,7 +75,7 @@ function run(action: () => void) {
       <span
         v-if="m.suspectedEvader"
         class="rounded bg-danger/20 px-1.5 py-0.5 text-xs text-danger"
-        :class="permitted ? '' : 'ml-auto'"
+        :class="permitted || !m.canShare ? '' : 'ml-auto'"
         title="Entrou de um IP que já foi banido"
       >
         ⚠ possível ban evadido
@@ -94,10 +94,18 @@ function run(action: () => void) {
         <button role="menuitem" class="menu-item" @click="run(() => store.transferOwner(menu!.member.id))">Tornar dono</button>
         <template v-if="permitted">
           <button v-if="!menu.member.canShare" role="menuitem" class="menu-item" @click="run(() => store.grantShare(menu!.member.id))">
-            Permitir transmitir
+            Liberar para transmitir
           </button>
           <button v-else role="menuitem" class="menu-item" @click="run(() => store.revokeShare(menu!.member.id))">
-            Remover permissão
+            Tirar permissão
+          </button>
+        </template>
+        <template v-else>
+          <button v-if="menu.member.canShare" role="menuitem" class="menu-item" @click="run(() => store.blockShare(menu!.member.id))">
+            Bloquear de transmitir
+          </button>
+          <button v-else role="menuitem" class="menu-item" @click="run(() => store.unblockShare(menu!.member.id))">
+            Desbloquear
           </button>
         </template>
         <button

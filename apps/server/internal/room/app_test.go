@@ -154,6 +154,50 @@ func TestStreamRequestForwards(t *testing.T) {
 	}
 }
 
+func TestStreamRequestRoomBusy(t *testing.T) {
+	x, apps := newAppTrio(t)
+	apps.online[x.c] = true
+	app := &FakeConn{}
+	if err := appMedia(x.e.mgr, x.b, app, protocol.TypeStreamStart, protocol.StreamStart{Offer: "O", VideoMid: "0"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := handle(x.sc, protocol.TypeStreamRequest, nil); err == nil || err.Code != protocol.ErrRoomBusy {
+		t.Fatalf("sala ocupada = %+v", err)
+	}
+	if len(apps.requests) != 0 {
+		t.Fatal("não deveria abrir o app")
+	}
+}
+
+func TestPresenceOfBusyBy(t *testing.T) {
+	x, apps := newAppTrio(t)
+	app := &FakeConn{}
+	if err := appMedia(x.e.mgr, x.b, app, protocol.TypeStreamStart, protocol.StreamStart{Offer: "O", VideoMid: "0"}); err != nil {
+		t.Fatal(err)
+	}
+	if p := x.e.mgr.PresenceOf(x.c); p.BusyBy != "" {
+		t.Fatalf("antes de pronta, busyBy = %q", p.BusyBy)
+	}
+	n := apps.Changes(x.c)
+	if err := appMedia(x.e.mgr, x.b, app, protocol.TypeStreamReady, nil); err != nil {
+		t.Fatal(err)
+	}
+	if apps.Changes(x.c) == n {
+		t.Fatal("o app de c deveria saber que b começou")
+	}
+	pb, pc := x.e.mgr.PresenceOf(x.b), x.e.mgr.PresenceOf(x.c)
+	if pc.BusyBy != pb.Nickname || pb.BusyBy != "" {
+		t.Fatalf("busyBy: c=%q b=%q (nick de b %q)", pc.BusyBy, pb.BusyBy, pb.Nickname)
+	}
+	n = apps.Changes(x.c)
+	if err := appMedia(x.e.mgr, x.b, app, protocol.TypeStreamStop, nil); err != nil {
+		t.Fatal(err)
+	}
+	if apps.Changes(x.c) == n || x.e.mgr.PresenceOf(x.c).BusyBy != "" {
+		t.Fatal("o fim deveria liberar a sala para o app de c")
+	}
+}
+
 func TestPresenceOf(t *testing.T) {
 	x, _ := newAppTrio(t)
 	p := x.e.mgr.PresenceOf(x.b)

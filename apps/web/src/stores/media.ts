@@ -14,7 +14,7 @@ import type {
   Error as ProtoError,
 } from "@telinha/protocol";
 import { chooseLayer, QualityMonitor, type Layer } from "../lib/layer";
-import { createPeerConnection, SIMULCAST_ENCODINGS, waitConnected, waitIce } from "../lib/rtc";
+import { createPeerConnection, SIMULCAST_ENCODINGS, waitConnected, waitIce, opusStereo } from "../lib/rtc";
 import { useToast } from "../lib/toast";
 import { useRoomStore } from "./room";
 
@@ -173,7 +173,10 @@ export const useMediaStore = defineStore("media", () => {
     pc.ontrack = (ev) => media?.addTrack(ev.track);
     try {
       await pc.setRemoteDescription({ type: "offer", sdp: o.offer });
-      await pc.setLocalDescription(await pc.createAnswer());
+      const answer = await pc.createAnswer();
+      // O app manda o som em estéreo; sem isso o navegador decodifica em mono.
+      if (answer.sdp) answer.sdp = opusStereo(answer.sdp);
+      await pc.setLocalDescription(answer);
       await waitIce(pc);
     } catch {
       if (watching.value[o.streamId] === w) {
