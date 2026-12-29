@@ -1,4 +1,21 @@
 // RTCPeerConnection controlável para testes (jsdom não tem WebRTC).
+
+/** RTCRtpSender mínimo: guarda as codificações e registra setParameters. */
+export class FakeRTCRtpSender {
+  encodings: RTCRtpEncodingParameters[];
+  setCalls: RTCRtpEncodingParameters[][] = [];
+  constructor(encodings: RTCRtpEncodingParameters[]) {
+    this.encodings = encodings.map((e) => ({ ...e }));
+  }
+  getParameters() {
+    return { transactionId: "t", encodings: this.encodings.map((e) => ({ ...e })) };
+  }
+  async setParameters(p: { encodings: RTCRtpEncodingParameters[] }) {
+    this.encodings = p.encodings.map((e) => ({ ...e }));
+    this.setCalls.push(this.encodings);
+  }
+}
+
 export class FakeRTCPeerConnection {
   static instances: FakeRTCPeerConnection[] = [];
   static reset() {
@@ -6,7 +23,7 @@ export class FakeRTCPeerConnection {
   }
 
   calls: { method: string; arg?: unknown }[] = [];
-  transceivers: { mid: string; kind: string; init?: RTCRtpTransceiverInit }[] = [];
+  transceivers: { mid: string; kind: string; init?: RTCRtpTransceiverInit; sender: FakeRTCRtpSender }[] = [];
   localDescription: RTCSessionDescriptionInit | null = null;
   remoteDescription: RTCSessionDescriptionInit | null = null;
   iceGatheringState: RTCIceGatheringState = "complete";
@@ -22,7 +39,7 @@ export class FakeRTCPeerConnection {
 
   addTransceiver(track: { kind: string } | string, init?: RTCRtpTransceiverInit) {
     const kind = typeof track === "string" ? track : track.kind;
-    const t = { mid: String(this.transceivers.length), kind, init };
+    const t = { mid: String(this.transceivers.length), kind, init, sender: new FakeRTCRtpSender(init?.sendEncodings ?? [{}]) };
     this.transceivers.push(t);
     this.calls.push({ method: "addTransceiver", arg: { kind, init } });
     return t;

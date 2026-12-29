@@ -11,11 +11,14 @@ import type {
   StreamViewers,
   WatchEnded,
   WatchOffer,
+  LowLayer,
+  StreamPreview,
   Error as ProtoError,
 } from "@telinha/protocol";
 import { chooseLayer, QualityMonitor, type Layer } from "../lib/layer";
 import { createPeerConnection, SIMULCAST_ENCODINGS, waitConnected, waitIce, opusStereo } from "../lib/rtc";
 import { useToast } from "../lib/toast";
+import { createFrameGrabber, grabPreview, isPreviewImage, PREVIEW_INTERVAL_MS, type FrameGrabber } from "../lib/preview";
 import { useRoomStore } from "./room";
 
 export interface WatchState {
@@ -46,6 +49,8 @@ const endedText = (reason: string) => (reason === "budget_locked" ? QUOTA_TEXT :
 export const useMediaStore = defineStore("media", () => {
   const streams = ref<Record<string, StreamInfo>>({});
   const watching = ref<Record<string, WatchState>>({});
+  // Última foto (data URL JPEG) de cada transmissão, a cada ~3 s.
+  const previews = ref<Record<string, string>>({});
   const publishing = ref<PublishPhase>("idle");
   const iceServers = ref<RTCIceServer[] | null>(null);
   const { show } = useToast();
@@ -64,6 +69,10 @@ export const useMediaStore = defineStore("media", () => {
   let myStreamId: string | null = null;
   let answerWaiter: ((sdp: string) => void) | null = null;
   let pubGen = 0; // cada início/parada invalida continuações anteriores
+  let pubVideoSender: RTCRtpSender | null = null;
+  let lowLayerChain: Promise<void> = Promise.resolve();
+  let previewTimer: ReturnType<typeof setInterval> | null = null;
+  let grabber: FrameGrabber | null = null;
 
   const send = (type: string, payload?: unknown) => useRoomStore().send(type, payload);
 
@@ -92,6 +101,7 @@ export const useMediaStore = defineStore("media", () => {
       w.layer = chooseLayer({ watching: n, forcedLow: w.forcedLow, degraded });
       if (w.phase === "live" && sentLayer.get(id) !== w.layer) {
         sentLayer.set(id, w.layer);
+        monitors.get(id)?.layerChanged();
         send("set_layer", { streamId: id, layer: w.layer });
       }
     }
@@ -240,6 +250,7 @@ export const useMediaStore = defineStore("media", () => {
       const pc = createPeerConnection(servers);
       pubPc = pc;
       const vt = pc.addTransceiver(video, { direction: "sendonly", sendEncodings: SIMULCAST_ENCODINGS });
+      pubVideoSender = vt.sender;
       const at = audio ? pc.addTransceiver(audio, { direction: "sendonly" }) : null;
       await pc.setLocalDescription(await pc.createOffer());
       await waitIce(pc);
@@ -249,14 +260,20 @@ export const useMediaStore = defineStore("media", () => {
         offer: pc.localDescription?.sdp ?? "",
         videoMid: vt.mid ?? "",
         ...(at?.mid ? { audioMid: at.mid } : {}),
+        // O 360p começa desligado; o servidor manda low_layer quando alguém precisa.
+        lowOnDemand: true,
       });
       const sdp = await answer;
       if (pubPc !== pc) return;
       await pc.setRemoteDescription({ type: "answer", sdp });
+      // O 360p fica desligado até o servidor pedir (low_layer). Desliga aqui, e
+      // não na oferta, para o SDP não marcar a camada como pausada.
+      await setLowActive(vt.sender, false).catch(() => {});
       await waitConnected(pc);
       if (pubPc !== pc) return;
       send("stream_ready");
       publishing.value = "live";
+      startPreviews(video);
     } catch (e) {
       if (gen !== pubGen) return;
       stopPublishing();
@@ -264,9 +281,60 @@ export const useMediaStore = defineStore("media", () => {
     }
   }
 
+  /** Foto da transmissão para a sala, a cada 3 s enquanto ao vivo. */
+  function startPreviews(track: MediaStreamTrack) {
+    stopPreviews();
+    try {
+      grabber = createFrameGrabber(track);
+    } catch {
+      return; // sem prévia: a sala mostra o card sem imagem
+    }
+    const g = grabber;
+    previewTimer = setInterval(() => {
+      if (grabber !== g || publishing.value !== "live") return;
+      const image = grabPreview(g);
+      if (image) send("stream_preview_send", { image });
+    }, PREVIEW_INTERVAL_MS);
+  }
+
+  function stopPreviews() {
+    if (previewTimer) clearInterval(previewTimer);
+    previewTimer = null;
+    grabber?.close();
+    grabber = null;
+  }
+
+  /** Liga/desliga o encoding rid "b"; false se o sender não tem essa camada. */
+  async function setLowActive(sender: RTCRtpSender, active: boolean): Promise<boolean> {
+    const params = sender.getParameters();
+    const enc = params.encodings?.find((e) => e.rid === "b");
+    if (!enc) return false;
+    enc.active = active;
+    await sender.setParameters(params);
+    return true;
+  }
+
+  /** Liga/desliga a camada 360p (rid "b") e confirma ao servidor depois de aplicar. */
+  function onLowLayer(enabled: boolean) {
+    const sender = pubVideoSender;
+    if (!sender) return;
+    const gen = pubGen;
+    lowLayerChain = lowLayerChain.then(async () => {
+      if (gen !== pubGen || pubVideoSender !== sender) return;
+      try {
+        if (!(await setLowActive(sender, enabled))) return;
+      } catch {
+        return; // sem ack: o servidor segue no 720p
+      }
+      if (gen === pubGen) send("low_layer_ack", { enabled });
+    });
+  }
+
   /** Para a publicação local; avisa o servidor se ele ainda não sabe. */
   function stopPublishing(notify = true) {
     pubGen++;
+    stopPreviews();
+    pubVideoSender = null;
     if (notify && publishing.value !== "idle") send("stream_stop");
     pubPc?.close();
     pubPc = null;
@@ -291,6 +359,7 @@ export const useMediaStore = defineStore("media", () => {
           show("Sua transmissão caiu junto com a conexão. Comece de novo.", "error");
         }
         streams.value = Object.fromEntries((st.streams ?? []).map((s) => [s.id, s]));
+        previews.value = {};
         requestIce();
         for (const id of rewatch) watch(id);
         break;
@@ -319,6 +388,7 @@ export const useMediaStore = defineStore("media", () => {
         const se = e.payload as StreamEnded;
         const mine = se.streamId === myStreamId || (publishing.value !== "idle" && !streams.value[se.streamId]);
         delete streams.value[se.streamId];
+        delete previews.value[se.streamId];
         if (watching.value[se.streamId]) {
           dropWatch(se.streamId);
           show(endedText(se.reason));
@@ -332,6 +402,14 @@ export const useMediaStore = defineStore("media", () => {
       }
       case "stream_idle_warning":
         if (publishing.value !== "idle") show("Ninguém está assistindo: sua transmissão para em 1 minuto.");
+        break;
+      case "stream_preview": {
+        const p = e.payload as StreamPreview;
+        if (streams.value[p.streamId] && isPreviewImage(p.image)) previews.value[p.streamId] = p.image;
+        break;
+      }
+      case "low_layer":
+        onLowLayer((e.payload as LowLayer).enabled);
         break;
       case "stream_answer":
         answerWaiter?.((e.payload as StreamAnswer).answer);
@@ -375,6 +453,7 @@ export const useMediaStore = defineStore("media", () => {
     for (const id of [...pcs.keys()]) dropWatch(id);
     watching.value = {};
     streams.value = {};
+    previews.value = {};
     stopPublishing(false);
     iceServers.value = null;
     iceRequested = false;
@@ -384,7 +463,7 @@ export const useMediaStore = defineStore("media", () => {
   }
 
   return {
-    streams, watching, publishing, iceServers,
+    streams, watching, previews, publishing, iceServers,
     streamOf, apply, watch, unwatch, setForcedLow, startPublishing, stopPublishing, reset,
     endStream: (memberId: string) => send("end_stream", { memberId }),
   };

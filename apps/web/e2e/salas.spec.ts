@@ -104,3 +104,39 @@ test("F5 em sala com senha não pede a senha de novo", async ({ browser }) => {
   await expect(b.page.locator('[data-member]', { hasText: "bia" })).toContainText("(você)");
   await expect(b.page.locator('input[name="password"]')).toHaveCount(0);
 });
+
+test("home: entra pelo código digitado e pelo link colado", async ({ browser }) => {
+  const a = await person(browser);
+  const b = await person(browser);
+  const url = await createRoom(a.page, "Convite", "ana");
+  const code = url.split("/l/")[1]!;
+
+  // Código em minúsculas e com hífen.
+  await b.page.goto("/");
+  await b.page.fill('input[name="invite"]', `${code.slice(0, 4).toLowerCase()}-${code.slice(4).toLowerCase()}`);
+  await b.page.getByRole("button", { name: "Entrar", exact: true }).click();
+  await expect(b.page).toHaveURL(new RegExp(`/l/${code}$`));
+  await b.page.fill('input[name="nickname"]', "bia");
+  await b.page.getByRole("button", { name: "Entrar" }).click();
+  await expect(b.page.locator("[data-member]", { hasText: "bia" })).toContainText("(você)");
+
+  // Link inteiro colado.
+  const c = await person(browser);
+  await c.page.goto("/");
+  await c.page.fill('input[name="invite"]', url);
+  await c.page.getByRole("button", { name: "Entrar", exact: true }).click();
+  await expect(c.page).toHaveURL(new RegExp(`/l/${code}$`));
+
+  // Inválido: erro e continua na home.
+  await c.page.goto("/");
+  await c.page.fill('input[name="invite"]', "ABC");
+  await c.page.getByRole("button", { name: "Entrar", exact: true }).click();
+  await expect(c.page.locator('[data-test="invite-error"]')).toBeVisible();
+  await expect(c.page).toHaveURL(/\/$/);
+});
+
+test("rodapé mostra a versão do site", async ({ browser }) => {
+  const a = await person(browser);
+  await a.page.goto("/");
+  await expect(a.page.locator('[data-test="versions"]')).toContainText(/Site \S+/);
+});

@@ -176,7 +176,7 @@ onBeforeUnmount(() => timer && clearInterval(timer));
               <span v-if="m.streaming">🔴</span>
               <span>{{ m.nickname }}</span>
               <span class="text-xs text-muted">{{ m.ip }}</span>
-              <button class="ml-auto text-xs text-danger hover:underline" @click="banTarget = { member: m, reason: '', blockIp: false }">
+              <button class="-mx-2 -my-1 ml-auto rounded px-2 py-1 text-xs text-danger hover:underline" @click="banTarget = { member: m, reason: '', blockIp: false }">
                 Banir global…
               </button>
             </li>
@@ -187,7 +187,7 @@ onBeforeUnmount(() => timer && clearInterval(timer));
       <section v-if="banTarget" class="rounded-2xl border border-danger bg-panel p-5 text-sm">
         <h2 class="font-semibold">Banir {{ banTarget.member.nickname }} de todas as salas?</h2>
         <label class="mt-3 flex flex-col gap-1">Motivo<input v-model="banTarget.reason" maxlength="200" class="input" /></label>
-        <label class="mt-2 flex items-center gap-2">
+        <label class="-mx-3 mt-2 flex items-center gap-2 rounded-lg px-3 py-2 hover:bg-panel-2">
           <input v-model="banTarget.blockIp" type="checkbox" />
           Bloquear IP ({{ banTarget.member.ip || "desconhecido" }})
         </label>
@@ -204,7 +204,7 @@ onBeforeUnmount(() => timer && clearInterval(timer));
           <li v-for="b in bans" :key="b.id" class="flex items-center gap-2">
             <span>{{ b.nickname || b.deviceId || b.ip }}</span>
             <span class="text-xs text-muted">{{ b.ip }}{{ b.blockIp ? " (IP bloqueado)" : "" }} · {{ b.reason }}</span>
-            <button class="ml-auto text-xs hover:underline" @click="act(() => adminApi.unban(b.id), 'Ban removido')">Remover</button>
+            <button class="-mx-2 -my-1 ml-auto rounded px-2 py-1 text-xs hover:underline" @click="act(() => adminApi.unban(b.id), 'Ban removido')">Remover</button>
           </li>
         </ul>
       </section>

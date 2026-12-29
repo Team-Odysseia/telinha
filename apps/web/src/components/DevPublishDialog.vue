@@ -39,12 +39,12 @@ async function start() {
         <DialogDescription class="mt-1 text-sm text-muted">
           Publicador de desenvolvimento pelo navegador. Transmitir de verdade será pelo app do Telinha.
         </DialogDescription>
-        <fieldset class="mt-4 flex flex-col gap-2 text-sm">
-          <label class="flex items-center gap-2">
+        <fieldset class="mt-4 flex flex-col gap-0.5 text-sm">
+          <label class="-mx-3 flex items-center gap-2 rounded-lg px-3 py-2 hover:bg-panel-2">
             <input v-model="source" type="radio" name="source" value="screen" />
             Tela (getDisplayMedia)
           </label>
-          <label class="flex items-center gap-2">
+          <label class="-mx-3 flex items-center gap-2 rounded-lg px-3 py-2 hover:bg-panel-2">
             <input v-model="source" type="radio" name="source" value="pattern" />
             Padrão de teste
           </label>

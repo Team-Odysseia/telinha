@@ -24,3 +24,28 @@ body,
 body {
   @apply bg-bg text-text font-sans antialiased;
 }
+
+@layer base {
+  /* Controles não selecionam texto ao clicar e mostram a mãozinha; campos de texto continuam selecionáveis. */
+  button,
+  label,
+  select,
+  summary,
+  [role="button"] {
+    user-select: none;
+    cursor: pointer;
+  }
+
+  button:disabled {
+    cursor: default;
+  }
+
+  input,
+  textarea {
+    user-select: text;
+  }
+
+  .logo {
+    user-select: none;
+  }
+}

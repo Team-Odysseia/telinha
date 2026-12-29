@@ -10,6 +10,7 @@ import LobbySettingsDialog from "../components/LobbySettingsDialog.vue";
 import StreamStage from "../components/StreamStage.vue";
 import DevPublishDialog from "../components/DevPublishDialog.vue";
 import AppStreamButton from "../components/AppStreamButton.vue";
+import Logo from "../components/Logo.vue";
 import { useMediaStore } from "../stores/media";
 
 const props = defineProps<{ code: string }>();
@@ -96,7 +97,7 @@ function submitJoin(v: { nickname: string; password?: string }) {
     <template v-else-if="store.phase === 'in_room' && store.lobby">
       <div v-if="store.status === 'reconnecting'" class="bg-accent/20 py-1 text-center text-sm text-accent-2">Reconectando…</div>
       <header class="flex items-center gap-3 border-b border-line px-4 py-3">
-        <span class="text-xl font-black"><span class="text-accent">tel</span>inha</span>
+        <Logo class="text-xl" />
         <h1 class="truncate text-lg font-semibold">{{ store.lobby.name }}</h1>
         <span v-if="store.lobby.hasPassword" title="Sala com senha">🔒</span>
         <div class="ml-auto flex items-center gap-2">
