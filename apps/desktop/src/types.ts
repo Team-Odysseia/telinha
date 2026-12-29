@@ -18,7 +18,6 @@ export interface UiState {
   idleWarning: number | null;
   error: string | null;
   warning: string | null;
-  apiUrl: string;
   /** "dev" em build local */
   appVersion: string;
   latestApp: string | null;

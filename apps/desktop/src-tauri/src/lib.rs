@@ -80,6 +80,18 @@ async fn confirm_pair(accept: bool, ctrl: Ctrl<'_>) -> Result<(), String> {
     }
 }
 
+/// A janela passa a receber a prévia ao vivo (JPEG cru por quadro) por este canal.
+#[tauri::command]
+fn preview_subscribe(channel: tauri::ipc::Channel<tauri::ipc::InvokeResponseBody>, ctrl: Ctrl<'_>) {
+    *ctrl.live_preview.lock().unwrap() = Some(channel);
+}
+
+/// A janela parou de mostrar a prévia (escondida, ou saiu da tela ao vivo).
+#[tauri::command]
+fn preview_unsubscribe(ctrl: Ctrl<'_>) {
+    ctrl.live_preview.lock().unwrap().take();
+}
+
 /// Versão nova já baixada (None: nenhuma).
 #[tauri::command]
 fn pending_update(pending: State<'_, Arc<updater::Pending>>) -> Option<String> {
@@ -253,7 +265,7 @@ pub fn run() {
                 api.prevent_close();
             }
         })
-        .invoke_handler(tauri::generate_handler![get_state, pair, confirm_pair, pending_pair, pending_update, install_update, check_update, unpair, list_sources, start_stream, stop_stream, list_audio_apps, get_audio_exclude, set_audio_exclude])
+        .invoke_handler(tauri::generate_handler![get_state, pair, confirm_pair, pending_pair, pending_update, install_update, check_update, unpair, list_sources, start_stream, stop_stream, list_audio_apps, get_audio_exclude, set_audio_exclude, preview_subscribe, preview_unsubscribe])
         .build(tauri::generate_context!())
         .expect("erro ao iniciar o Telinha");
     app.run(|app, ev| {

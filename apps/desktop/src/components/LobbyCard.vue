@@ -5,22 +5,20 @@ defineProps<{ lobby: AppLobby | null; connected: boolean }>();
 </script>
 
 <template>
-  <section class="shrink-0 rounded-xl border border-line bg-panel px-4 py-3">
+  <div class="flex min-w-0 flex-1 items-center gap-3 rounded-xl border border-line bg-panel px-4 py-2">
     <template v-if="lobby">
-      <p class="flex items-baseline gap-2">
-        <span class="text-xs text-muted">Sala</span>
-        <span class="min-w-0 truncate font-semibold">{{ lobby.name }}</span>
-        <span class="ml-auto shrink-0 text-sm text-muted">como {{ lobby.nickname }}</span>
-      </p>
-      <p v-if="!lobby.canShare" class="mt-1 text-sm text-danger">
-        Você não tem permissão para transmitir nesta sala. Peça ao dono.
-      </p>
-      <p v-else-if="lobby.busyBy" class="mt-1 text-sm text-accent-2">
-        {{ lobby.busyBy }} está transmitindo. Só uma pessoa transmite por vez.
-      </p>
+      <span class="shrink-0 text-xs text-muted">Sala</span>
+      <span class="min-w-0 truncate font-semibold" :title="lobby.name">{{ lobby.name }}</span>
+      <span class="shrink-0 text-sm text-muted">como {{ lobby.nickname }}</span>
+      <span v-if="!lobby.canShare" class="ml-auto min-w-0 truncate text-sm text-danger" title="Peça ao dono da sala.">
+        Sem permissão para transmitir nesta sala
+      </span>
+      <span v-else-if="lobby.busyBy" class="ml-auto min-w-0 truncate text-sm text-accent-2">
+        {{ lobby.busyBy }} está transmitindo (uma pessoa por vez)
+      </span>
     </template>
-    <p v-else class="text-sm text-muted">
+    <span v-else class="text-sm text-muted">
       {{ connected ? "Entre numa sala pelo navegador." : "Conectando ao servidor…" }}
-    </p>
-  </section>
+    </span>
+  </div>
 </template>

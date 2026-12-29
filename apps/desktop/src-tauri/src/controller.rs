@@ -33,7 +33,6 @@ pub struct UiState {
     pub error: Option<String>,
     /// Aviso que não impede a transmissão (ex.: sem áudio).
     pub warning: Option<String>,
-    pub api_url: String,
     /// Versão do app ("dev" em builds locais).
     pub app_version: String,
     /// Versão do app na última release, segundo o backend.
@@ -55,6 +54,8 @@ pub struct Controller {
     state: Mutex<UiState>,
     link: Mutex<Option<Arc<Link>>>,
     /// Só guarda a transmissão pronta: nunca fica travado durante a negociação.
+    /// Canal da prévia ao vivo da janela (vale para qualquer transmissão).
+    pub live_preview: Arc<crate::preview::LiveSink>,
     publisher: Mutex<Option<Publisher>>,
     /// Muda a cada início/fim: um início que terminar depois de um fim é descartado.
     generation: AtomicU64,
@@ -101,7 +102,6 @@ impl Controller {
         let state = UiState {
             paired: token.is_some(),
             streaming: "idle".into(),
-            api_url: api.clone(),
             app_version: app_version.clone(),
             ..Default::default()
         };
@@ -114,6 +114,7 @@ impl Controller {
             token: Mutex::new(token),
             state: Mutex::new(state),
             link: Mutex::new(None),
+            live_preview: Arc::new(std::sync::Mutex::new(None)),
             publisher: Mutex::new(None),
             generation: AtomicU64::new(0),
             target_lobby: Mutex::new(None),
@@ -375,7 +376,7 @@ impl Controller {
         let on_fail = move || {
             tauri::async_runtime::spawn(async move { me.on_video_failed(my).await });
         };
-        match Publisher::start(&self.app, &self.factory, &link, &source_id, plan, &code, on_fail).await {
+        match Publisher::start(&self.app, &self.factory, &link, &source_id, plan, &code, self.live_preview.clone(), on_fail).await {
             Ok(p) => {
                 let warning = p.audio_warning.clone();
                 let mut slot = self.publisher.lock().unwrap();

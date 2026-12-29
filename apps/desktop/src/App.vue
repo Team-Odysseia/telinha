@@ -106,11 +106,12 @@ onBeforeUnmount(() => unlisten.forEach((u) => u()));
 
 <template>
   <main v-if="state" class="flex h-full flex-col gap-3 p-4">
-    <header class="flex shrink-0 items-center gap-2">
+    <header class="flex shrink-0 items-center gap-4">
       <span class="cursor-default text-2xl font-black select-none"><span class="text-accent">tel</span>inha</span>
+      <LobbyCard v-if="state.paired" :lobby="state.lobby" :connected="state.connected" />
       <span
         v-if="state.paired"
-        class="ml-auto flex items-center gap-1.5 text-xs"
+        class="ml-auto flex shrink-0 items-center gap-1.5 text-xs"
         :class="state.connected ? 'text-ok' : 'text-muted'"
       >
         <span class="h-2 w-2 rounded-full" :class="state.connected ? 'bg-ok' : 'bg-muted'" />
@@ -143,12 +144,10 @@ onBeforeUnmount(() => unlisten.forEach((u) => u()));
     <PairView v-if="!state.paired" :error="state.error" />
 
     <template v-else>
-      <LobbyCard :lobby="state.lobby" :connected="state.connected" />
-
       <LiveCard v-if="state.streaming !== 'idle'" :state="state" :source-title="liveTitle" />
 
       <template v-else>
-        <div class="flex min-h-0 flex-1 flex-col gap-3">
+        <div class="grid min-h-0 flex-1 grid-cols-2 gap-3">
           <SourcePicker v-model="selected" :sources="sources" :loading="loadingSources" :highlight="highlight" @refresh="loadSources" />
           <AudioPicker v-model:mode="audioMode" v-model:apps="chosenApps" :source-kind="selectedKind" />
         </div>

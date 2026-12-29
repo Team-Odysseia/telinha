@@ -20,6 +20,7 @@ use libwebrtc::audio_source::AudioSourceOptions;
 use libwebrtc::audio_source::native::NativeAudioSource;
 use libwebrtc::video_source::native::NativeVideoSource;
 use serde_json::json;
+use tauri::ipc::InvokeResponseBody;
 use tauri::{AppHandle, Emitter};
 use tokio::task::JoinHandle;
 
@@ -101,8 +102,10 @@ pub struct Publisher {
     video_sender: RtpSender,
     /// Camada 360p ligada agora.
     low: Arc<AtomicBool>,
-    /// Prévia e números; abortada no close.
+    /// Números e foto da sala; abortada no close.
     monitor: JoinHandle<()>,
+    /// Prévia ao vivo para a janela do app; abortada no close.
+    live_preview: JoinHandle<()>,
     /// Aviso quando o áudio pedido não pôde ser capturado (o vídeo segue).
     pub audio_warning: Option<String>,
 }
@@ -118,6 +121,7 @@ impl Publisher {
         source_id: &str,
         audio_plan: Plan,
         lobby_code: &str,
+        live_sink: Arc<preview::LiveSink>,
         on_fail: impl FnOnce() + Send + 'static,
     ) -> Result<Self> {
         let ice = link.request(Envelope::new("ice_request", json!({})), "ice_servers").await?;
@@ -244,8 +248,9 @@ impl Publisher {
             }
         });
         let low = Arc::new(AtomicBool::new(low_on));
+        let live_preview = spawn_live_preview(shared.clone(), live_sink);
         let monitor = spawn_monitor(app.clone(), link.clone(), pc.clone(), shared, low.clone());
-        Ok(Self { pc, capture, audio: audio_capture, video_sender, low, monitor, audio_warning })
+        Ok(Self { pc, capture, audio: audio_capture, video_sender, low, monitor, live_preview, audio_warning })
     }
 
     /// A camada 360p está ligada?
@@ -268,6 +273,7 @@ impl Publisher {
     /// threads do tokio: parar a captura espera a thread dela.
     pub fn close(mut self) {
         self.monitor.abort();
+        self.live_preview.abort();
         tokio::task::spawn_blocking(move || {
             if let Some(mut a) = self.audio.take() {
                 a.stop();
@@ -278,15 +284,14 @@ impl Publisher {
     }
 }
 
-/// A cada 1 s: números (evento `stats`) e prévia nítida (evento `preview`);
-/// a foto pequena para a sala (stream_preview_send): a primeira logo, depois a cada ~60 s.
+/// A cada 1 s: números (evento `stats`); a foto pequena para a sala
+/// (stream_preview_send): a primeira logo, depois a cada ~60 s.
 fn spawn_monitor(app: AppHandle, link: Arc<Link>, pc: PeerConnection, shared: Arc<capture::Shared>, low: Arc<AtomicBool>) -> JoinHandle<()> {
     tokio::spawn(async move {
         let t0 = Instant::now();
         let mut tick = tokio::time::interval(Duration::from_secs(1));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut prev: Option<stats::Sample> = None;
-        let mut shown: Option<Arc<PreviewFrame>> = None;
         let mut room_sent: Option<(Arc<PreviewFrame>, Instant)> = None;
         loop {
             tick.tick().await;
@@ -300,37 +305,53 @@ fn spawn_monitor(app: AppHandle, link: Arc<Link>, pc: PeerConnection, shared: Ar
 
             let latest = shared.preview.lock().unwrap().clone();
             let Some(frame) = latest else { continue };
-            let local = !shown.as_ref().is_some_and(|f| Arc::ptr_eq(f, &frame));
-            let room = match &room_sent {
+            let due = match &room_sent {
                 None => true,
                 Some((f, at)) => !Arc::ptr_eq(f, &frame) && at.elapsed() >= ROOM_PREVIEW_EVERY,
             };
-            if !local && !room {
+            if !due {
                 continue;
             }
             let f = frame.clone();
-            let Ok((local_url, room_url)) = tokio::task::spawn_blocking(move || {
-                (local.then(|| preview::local_preview(&f)).flatten(), room.then(|| preview::room_preview(&f)).flatten())
-            })
-            .await
-            else {
+            let Ok(url) = tokio::task::spawn_blocking(move || preview::room_preview(&f)).await else { continue };
+            room_sent = Some((frame, Instant::now()));
+            match url {
+                Some(u) => {
+                    link.send(Envelope::new("stream_preview_send", json!({ "image": u })));
+                }
+                None => log::warn!("prévia da sala passou do limite; pulando"),
+            }
+        }
+    })
+}
+
+/// Intervalo mínimo entre os quadros da prévia ao vivo (~30 fps).
+const LIVE_FRAME: Duration = Duration::from_millis(33);
+
+/// Prévia em tempo real para a janela do app: enquanto houver um canal
+/// (`LiveSink`), a captura guarda todo quadro e cada quadro novo vai em JPEG cru.
+/// Sem canal, a captura volta a guardar um por segundo (só para a sala).
+fn spawn_live_preview(shared: Arc<capture::Shared>, sink: Arc<preview::LiveSink>) -> JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut last_seq = u64::MAX;
+        loop {
+            let channel = sink.lock().unwrap().clone();
+            shared.live.store(channel.is_some(), Ordering::Relaxed);
+            let Some(channel) = channel else {
+                tokio::time::sleep(Duration::from_millis(200)).await;
                 continue;
             };
-            if local {
-                shown = Some(frame.clone());
-                if let Some(u) = local_url {
-                    let _ = app.emit("preview", u);
+            let started = Instant::now();
+            let seq = shared.preview_seq.load(Ordering::SeqCst);
+            let frame = shared.preview.lock().unwrap().clone();
+            if let (true, Some(frame)) = (seq != last_seq, frame) {
+                last_seq = seq;
+                // Codifica fora do runtime; um quadro por vez (sem fila acumulando).
+                if let Ok(Some(jpeg)) = tokio::task::spawn_blocking(move || preview::local_jpeg(&frame)).await {
+                    let _ = channel.send(InvokeResponseBody::Raw(jpeg));
                 }
             }
-            if room {
-                room_sent = Some((frame, Instant::now()));
-                match room_url {
-                    Some(u) => {
-                        link.send(Envelope::new("stream_preview_send", json!({ "image": u })));
-                    }
-                    None => log::warn!("prévia da sala passou do limite; pulando"),
-                }
-            }
+            tokio::time::sleep(LIVE_FRAME.saturating_sub(started.elapsed()).max(Duration::from_millis(5))).await;
         }
     })
 }

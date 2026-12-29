@@ -62,7 +62,7 @@ O áudio usa os *process taps* do Core Audio, que só dá para testar com gente 
 ## 6. Rodada de 2026-12-29 (prévia, 360p sob demanda, versões, exe portátil)
 
 1. **Prévia**: com alguém transmitindo pelo app, quem está na sala vê a foto borrada (a primeira sai
-   logo, depois atualiza a cada 60 s) e clica para assistir; quem transmite vê a foto nítida no site e a prévia ao vivo no app.
+   logo, depois atualiza a cada 60 s) e clica para assistir; quem transmite vê a foto nítida no site e, no app, a prévia em tempo real (~30 fps; ao minimizar a janela ela pausa).
 2. **360p sob demanda**: no app, durante a transmissão, o gráfico de bitrate só mostra a linha do 360p
    e o selo "360p ligado" quando um espectador marca "Forçar 360p" (ou a conexão dele piora). Desmarcando,
    o 360p desliga uns 15 s depois. Ficar de olho: o 360p tem que chegar ao espectador (o vídeo fica menor).

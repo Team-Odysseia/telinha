@@ -16,14 +16,19 @@ use crate::preview::{self, PreviewFrame};
 pub const MAX_W: i32 = 1280;
 pub const MAX_H: i32 = 720;
 const FRAME: Duration = Duration::from_millis(33);
-/// Intervalo entre os quadros reduzidos guardados para a prévia.
+/// Intervalo entre os quadros reduzidos guardados quando ninguém olha a prévia
+/// ao vivo (só a foto da sala usa).
 const PREVIEW_EVERY: Duration = Duration::from_secs(1);
 
 /// O que a captura divide com o publicador.
 #[derive(Default)]
 pub struct Shared {
-    /// Último quadro reduzido (~480 px), no máximo um por segundo.
+    /// Último quadro reduzido (~640 px).
     pub preview: Mutex<Option<Arc<PreviewFrame>>>,
+    /// Conta os quadros guardados em `preview` (para saber se há um novo).
+    pub preview_seq: AtomicU64,
+    /// A janela do app está mostrando a prévia ao vivo: guarda todo quadro.
+    pub live: AtomicBool,
     /// Quadros que a captura deixou de pegar porque atrasou mais de 33 ms.
     pub late_frames: AtomicU64,
 }
@@ -32,14 +37,19 @@ impl Shared {
     fn put_preview(&self, f: PreviewFrame) {
         if f.width > 0 {
             *self.preview.lock().unwrap() = Some(Arc::new(f));
+            self.preview_seq.fetch_add(1, Ordering::SeqCst);
         }
+    }
+
+    /// Hora de guardar outro quadro da prévia? Ao vivo, todo quadro; senão um por segundo.
+    fn preview_due(&self, last: &mut Option<Instant>) -> bool {
+        preview_due(last, self.live.load(Ordering::Relaxed))
     }
 }
 
-/// Hora de guardar outro quadro da prévia?
-fn preview_due(last: &mut Option<Instant>) -> bool {
+fn preview_due(last: &mut Option<Instant>, live: bool) -> bool {
     let now = Instant::now();
-    if last.is_some_and(|t| now.duration_since(t) < PREVIEW_EVERY) {
+    if !live && last.is_some_and(|t| now.duration_since(t) < PREVIEW_EVERY) {
         return false;
     }
     *last = Some(now);
@@ -173,7 +183,7 @@ pub fn start(source_id: &str, video: NativeVideoSource, shared: Arc<Shared>) -> 
                     if fw < 2 || fh < 2 {
                         return;
                     }
-                    if preview_due(&mut last_preview) {
+                    if sh.preview_due(&mut last_preview) {
                         sh.put_preview(preview::downscale_bgra(f.data(), f.stride() as usize, fw as usize, fh as usize, preview::LOCAL_W));
                     }
                     let mut full = I420Buffer::new(fw as u32, fh as u32);
@@ -224,7 +234,7 @@ fn synthetic(video: NativeVideoSource, stop: Arc<AtomicBool>, shared: &Shared) {
         }
         u.fill(((t * 2) % 256) as u8);
         v.fill(128);
-        if preview_due(&mut last_preview) {
+        if shared.preview_due(&mut last_preview) {
             let (sy, su, sv) = buf.strides();
             let (y, u, v) = buf.data();
             shared.put_preview(preview::downscale_i420(y, sy as usize, u, su as usize, v, sv as usize, w as usize, h as usize, preview::LOCAL_W));
@@ -250,12 +260,15 @@ mod tests {
     }
 
     #[test]
-    fn previa_no_maximo_uma_por_segundo() {
+    fn previa_uma_por_segundo_ou_todo_quadro_ao_vivo() {
         let mut last = None;
-        assert!(preview_due(&mut last));
-        assert!(!preview_due(&mut last));
+        assert!(preview_due(&mut last, false));
+        assert!(!preview_due(&mut last, false));
         last = Some(Instant::now() - Duration::from_millis(1100));
-        assert!(preview_due(&mut last));
+        assert!(preview_due(&mut last, false));
+        // Com a janela mostrando a prévia ao vivo, todo quadro é guardado.
+        assert!(preview_due(&mut last, true));
+        assert!(preview_due(&mut last, true));
     }
 
     #[test]

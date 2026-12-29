@@ -52,7 +52,7 @@ watch(
 </script>
 
 <template>
-  <section class="flex min-h-0 flex-col overflow-y-auto rounded-xl border border-line bg-panel" data-testid="audio-picker">
+  <section class="flex min-h-0 flex-col rounded-xl border border-line bg-panel" data-testid="audio-picker">
     <div class="flex items-center px-4 pt-3 pb-1">
       <h2 class="font-semibold"><span class="text-muted">2 ·</span> Áudio</h2>
       <button
@@ -63,7 +63,7 @@ watch(
         Apps de voz que nunca entram…
       </button>
     </div>
-    <div class="flex flex-col px-2 pb-2 text-sm">
+    <div class="flex min-h-0 flex-1 flex-col overflow-y-auto px-2 pb-2 text-sm">
       <template v-for="o in options" :key="o.value">
         <label
           class="flex items-center gap-3 rounded-lg px-3 py-1.5 hover:bg-panel-2 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-accent/60"
@@ -77,17 +77,19 @@ watch(
           />
           <span class="min-w-0 truncate">{{ o.label }}</span>
         </label>
-        <div v-if="o.value === 'apps' && mode === 'apps'" class="mx-3 mb-1 max-h-32 overflow-y-auto rounded-lg bg-panel-2 p-1">
+        <div v-if="o.value === 'apps' && mode === 'apps'" class="mx-3 mb-1 min-h-24 flex-1 overflow-y-auto rounded-lg bg-panel-2 p-1">
           <p v-if="!audioApps.length" class="px-2 py-1 text-xs text-muted">Nenhum app encontrado.</p>
+          <div class="grid grid-cols-2 gap-x-1">
           <label
             v-for="a in audioApps"
             :key="a.id"
-            class="flex items-center gap-2 rounded-md px-2 py-1.5 hover:bg-line/60"
+            class="flex min-w-0 items-center gap-2 rounded-md px-2 py-1.5 hover:bg-line/60"
           >
             <input v-model="chosenApps" type="checkbox" :value="a.id" class="accent-accent" />
             <span class="min-w-0 truncate">{{ a.name }}</span>
             <span v-if="a.playing" class="text-xs text-ok" title="Tocando som agora">🔊</span>
           </label>
+          </div>
         </div>
       </template>
 
