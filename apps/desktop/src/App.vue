@@ -38,6 +38,7 @@ const selected = ref<string | null>(null);
 const highlight = ref(false);
 const pairConfirm = ref<string | null>(null);
 const confirmUnpair = ref(false);
+const update = ref<string | null>(null);
 const unlisten: UnlistenFn[] = [];
 
 const screens = computed(() => sources.value.filter((s) => s.kind === "screen"));
@@ -116,6 +117,8 @@ onMounted(async () => {
   );
   unlisten.push(await listen<string>("pair-confirm", (e) => (pairConfirm.value = e.payload)));
   pairConfirm.value = (await invoke<string | null>("pending_pair")) ?? pairConfirm.value;
+  unlisten.push(await listen<string>("update-ready", (e) => (update.value = e.payload)));
+  update.value = (await invoke<string | null>("pending_update")) ?? update.value;
   if (state.value.paired) loadSources();
 });
 onBeforeUnmount(() => unlisten.forEach((u) => u()));
@@ -224,7 +227,7 @@ onBeforeUnmount(() => unlisten.forEach((u) => u()));
         <div class="min-h-0 flex-1 overflow-y-auto pr-1 text-sm">
           <p v-if="!sources.length && !loadingSources" class="text-muted">
             Nada encontrado. No macOS, libere o Telinha em Ajustes do Sistema → Privacidade e Segurança → Gravação de Tela, e
-            abra o app de novo.
+            abra o app de novo. No Windows, clique em Atualizar.
           </p>
           <p v-if="screens.length" class="mt-1 mb-1 text-xs text-muted uppercase">Telas</p>
           <label v-for="s in screens" :key="s.id" class="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-panel-2">
@@ -244,6 +247,11 @@ onBeforeUnmount(() => unlisten.forEach((u) => u()));
       </section>
 
       <p v-if="state.error" class="text-sm text-danger">{{ state.error }}</p>
+
+      <section v-if="update && state.streaming === 'idle'" class="flex items-center gap-2 rounded-xl border border-ok/50 bg-ok/10 p-3 text-sm">
+        <span>Versão {{ update }} pronta.</span>
+        <button class="ml-auto rounded-lg bg-ok px-3 py-1 font-semibold text-bg" @click="invoke('install_update')">Atualizar agora</button>
+      </section>
 
       <footer class="flex items-center text-xs text-muted">
         <span class="truncate">{{ state.apiUrl }}</span>

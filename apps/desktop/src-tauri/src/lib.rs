@@ -3,6 +3,7 @@ mod client;
 mod controller;
 mod protocol;
 mod publisher;
+mod updater;
 
 use std::sync::Arc;
 
@@ -60,6 +61,20 @@ async fn confirm_pair(accept: bool, ctrl: Ctrl<'_>) -> Result<(), String> {
     }
 }
 
+/// Versão nova já baixada (None: nenhuma).
+#[tauri::command]
+fn pending_update(pending: State<'_, Arc<updater::Pending>>) -> Option<String> {
+    pending.version()
+}
+
+/// Instala a versão baixada; o app fecha e reabre atualizado.
+#[tauri::command]
+async fn install_update(app: AppHandle, ctrl: Ctrl<'_>) -> Result<(), String> {
+    ctrl.inner().stop_stream().await;
+    let pending = app.state::<Arc<updater::Pending>>().inner().clone();
+    pending.install(&app).map(|_| ())
+}
+
 /// Pedido de pareamento por link que chegou antes de a interface ouvir o evento.
 #[tauri::command]
 async fn pending_pair(ctrl: Ctrl<'_>) -> Result<Option<String>, String> {
@@ -114,7 +129,18 @@ fn tray(app: &AppHandle) -> tauri::Result<()> {
                 let c = app.state::<Arc<Controller>>().inner().clone();
                 tauri::async_runtime::spawn(async move { c.stop_stream().await });
             }
-            "quit" => app.exit(0),
+            "quit" => {
+                // Sair pela bandeja instala a atualização baixada, se houver.
+                let app = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    app.state::<Arc<Controller>>().inner().stop_stream().await;
+                    let pending = app.state::<Arc<updater::Pending>>().inner().clone();
+                    if let Err(e) = pending.install(&app) {
+                        log::warn!("atualização: {e}");
+                    }
+                    app.exit(0);
+                });
+            }
             _ => {}
         })
         .build(app)?;
@@ -138,6 +164,7 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_store::Builder::new().build())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(move |app| {
             let ctrl = Controller::new(app.handle().clone(), API_URL.to_string(), autostart.clone());
             app.manage(ctrl.clone());
@@ -157,6 +184,7 @@ pub fn run() {
                 });
             }
             tray(app.handle())?;
+            updater::spawn(app.handle().clone());
             log::info!("backend: {API_URL}");
             tauri::async_runtime::spawn(client::run(ctrl));
             Ok(())
@@ -167,7 +195,7 @@ pub fn run() {
                 api.prevent_close();
             }
         })
-        .invoke_handler(tauri::generate_handler![get_state, pair, confirm_pair, pending_pair, unpair, list_sources, start_stream, stop_stream])
+        .invoke_handler(tauri::generate_handler![get_state, pair, confirm_pair, pending_pair, pending_update, install_update, unpair, list_sources, start_stream, stop_stream])
         .build(tauri::generate_context!())
         .expect("erro ao iniciar o Telinha");
     app.run(|app, ev| {

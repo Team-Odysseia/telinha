@@ -7,7 +7,7 @@ import { useToast } from "../lib/toast";
 const open = defineModel<boolean>("open", { required: true });
 const store = useRoomStore();
 const { show } = useToast();
-const downloadUrl = import.meta.env.VITE_APP_DOWNLOAD_URL as string | undefined;
+const downloadUrl = (import.meta.env.VITE_APP_DOWNLOAD_URL as string | undefined) || "/baixar";
 
 const code = computed(() => store.pairingCode?.code ?? null);
 const deepLink = computed(() => (code.value ? `telinha://pair?code=${encodeURIComponent(code.value)}` : ""));
