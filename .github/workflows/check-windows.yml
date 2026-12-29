@@ -1,8 +1,14 @@
 name: check-windows
 
-# Manual: compila o app no Windows a partir de qualquer branch (ex.: dev), roda os
-# testes e guarda o instalador como artefato. Não publica nada.
+# Compila o app no Windows, roda os testes e guarda o instalador como artefato
+# (não publica nada). Roda em push na dev que mexa no app (use [skip ci] na
+# mensagem do commit para pular) ou à mão, depois que o arquivo estiver na main.
 on:
+  push:
+    branches: [dev]
+    paths:
+      - "apps/desktop/**"
+      - ".github/workflows/check-windows.yml"
   workflow_dispatch:
     inputs:
       api_url:
