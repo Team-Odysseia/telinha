@@ -2,9 +2,12 @@ mod audio;
 mod capture;
 mod client;
 mod controller;
+mod preview;
 mod protocol;
 mod publisher;
+mod stats;
 mod updater;
+mod version;
 
 use std::sync::Arc;
 
@@ -89,6 +92,13 @@ async fn install_update(app: AppHandle, ctrl: Ctrl<'_>) -> Result<(), String> {
     ctrl.inner().stop_stream().await;
     let pending = app.state::<Arc<updater::Pending>>().inner().clone();
     pending.install(&app).map(|_| ())
+}
+
+/// "Verificar atualizações": consulta o backend e, se houver versão nova,
+/// baixa, instala e reabre (aí não volta). Transmitindo, só com `force`.
+#[tauri::command]
+async fn check_update(force: Option<bool>, app: AppHandle) -> Result<updater::CheckResult, String> {
+    Ok(updater::check_update(&app, force.unwrap_or(false)).await)
 }
 
 /// Pedido de pareamento por link que chegou antes de a interface ouvir o evento.
@@ -208,6 +218,14 @@ pub fn run() {
             log::info!("Telinha {}", app.package_info().version);
             let ctrl = Controller::new(app.handle().clone(), API_URL.to_string(), autostart.clone());
             app.manage(ctrl.clone());
+            // Exe portátil: sem instalador para registrar o telinha://, o app
+            // se registra (HKCU) a cada abertura, apontando para onde está agora.
+            #[cfg(windows)]
+            if !cfg!(debug_assertions) {
+                if let Err(e) = app.deep_link().register("telinha") {
+                    log::warn!("telinha:// não registrado: {e}");
+                }
+            }
             let c = ctrl.clone();
             app.deep_link().on_open_url(move |ev| pair_from_links(&c, ev.urls().into_iter().map(|u| u.to_string())));
             if let Ok(Some(urls)) = app.deep_link().get_current() {
@@ -235,7 +253,7 @@ pub fn run() {
                 api.prevent_close();
             }
         })
-        .invoke_handler(tauri::generate_handler![get_state, pair, confirm_pair, pending_pair, pending_update, install_update, unpair, list_sources, start_stream, stop_stream, list_audio_apps, get_audio_exclude, set_audio_exclude])
+        .invoke_handler(tauri::generate_handler![get_state, pair, confirm_pair, pending_pair, pending_update, install_update, check_update, unpair, list_sources, start_stream, stop_stream, list_audio_apps, get_audio_exclude, set_audio_exclude])
         .build(tauri::generate_context!())
         .expect("erro ao iniciar o Telinha");
     app.run(|app, ev| {

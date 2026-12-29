@@ -1,7 +1,8 @@
 name: release-windows
 
-# Merge na main que mexa no app desktop → instalador do Windows publicado nas
-# releases deste repositório (público), com o latest.json do auto-update.
+# Merge na main que mexa no app desktop → Telinha.exe (portátil, sem instalador)
+# publicado nas releases deste repositório (público), com o latest.json do
+# auto-update. O instalador NSIS ainda sai junto só para migrar a 0.1.1.
 #
 # Precisa de: secrets TAURI_SIGNING_PRIVATE_KEY e TAURI_SIGNING_PRIVATE_KEY_PASSWORD;
 # variável TELINHA_API_URL. A publicação usa o GITHUB_TOKEN do próprio workflow.
@@ -55,7 +56,10 @@ jobs:
           pnpm --filter @telinha/desktop build
           cargo test --locked
 
-      - name: instalador assinado para o updater
+      # O exe portátil é o download principal e o que o app novo baixa ao se
+      # atualizar. Copiado ANTES de qualquer bundle: o `tauri bundle` grava no
+      # binário de target/release o tipo de pacote (nsis), e o portátil não é.
+      - name: exe portátil assinado para o updater
         working-directory: apps/desktop
         shell: bash
         env:
@@ -63,7 +67,23 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           test -n "$TELINHA_API_URL" || { echo "variável TELINHA_API_URL não definida"; exit 1; }
-          pnpm tauri build --bundles nsis --config "{\"version\":\"$VERSION\",\"bundle\":{\"createUpdaterArtifacts\":true}}"
+          pnpm tauri build --no-bundle --config "{\"version\":\"$VERSION\"}"
+          mkdir -p ../../out
+          cp src-tauri/target/release/telinha-desktop.exe ../../out/Telinha.exe
+          pnpm tauri signer sign --app-version "$VERSION" ../../out/Telinha.exe
+          test -s ../../out/Telinha.exe.sig
+
+      # Instalador NSIS só para migrar quem tem a 0.1.1 instalada: ela procura
+      # windows-x86_64-nsis e cai em windows-x86_64 no latest.json; depois de
+      # atualizar já roda o código novo, que daí em diante se troca pelo portátil.
+      - name: instalador NSIS (migração)
+        working-directory: apps/desktop
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          pnpm tauri bundle --bundles nsis --config "{\"version\":\"$VERSION\",\"bundle\":{\"createUpdaterArtifacts\":true}}"
 
       - name: latest.json
         shell: bash
@@ -71,21 +91,28 @@ jobs:
           dir=apps/desktop/src-tauri/target/release/bundle/nsis
           exe=$(ls "$dir"/*_"$VERSION"_*-setup.exe)
           name=$(basename "$exe")
-          mkdir -p out
           cp "$exe" "out/$name"
           cp "$exe.sig" "out/$name.sig"
+          # Links antigos para o instalador continuam funcionando (ele migra sozinho).
           cp "$exe" out/Telinha-setup.exe
           node -e '
             const fs = require("fs");
-            const [name, version, repo] = process.argv.slice(1);
-            const sig = fs.readFileSync(`out/${name}.sig`, "utf8").trim();
-            const url = `https://github.com/${repo}/releases/download/v${version}/${encodeURIComponent(name)}`;
+            const [setup, version, repo] = process.argv.slice(1);
+            const base = `https://github.com/${repo}/releases/download/v${version}`;
+            const entry = (file) => ({
+              signature: fs.readFileSync(`out/${file}.sig`, "utf8").trim(),
+              url: `${base}/${encodeURIComponent(file)}`,
+            });
             fs.writeFileSync("out/latest.json", JSON.stringify({
               version, notes: "Atualização do Telinha", pub_date: new Date().toISOString(),
-              platforms: { "windows-x86_64": { signature: sig, url } },
+              platforms: {
+                "windows-x86_64-portable": entry("Telinha.exe"),
+                "windows-x86_64": entry(setup),
+              },
             }, null, 2));
           ' "$name" "$VERSION" "$RELEASES_REPO"
           cat out/latest.json
+          ls -l out
 
       - name: publicar
         shell: bash
@@ -98,5 +125,5 @@ jobs:
           else
             gh release create "v$VERSION" out/* -R "$RELEASES_REPO" --target "$GITHUB_SHA" --latest \
               --title "Telinha $VERSION" \
-              --notes "Commit ${GITHUB_SHA::7}. Instale pelo Telinha-setup.exe; quem já tem o app recebe sozinho."
+              --notes "Commit ${GITHUB_SHA::7}. Baixe o Telinha.exe e abra (não precisa instalar); quem já tem o app recebe sozinho."
           fi

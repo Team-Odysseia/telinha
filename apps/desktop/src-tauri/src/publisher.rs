@@ -1,11 +1,18 @@
 //! Publica o vídeo na Cloudflare (via backend) em simulcast 720p/360p.
-use std::time::Duration;
+//!
+//! A camada 360p (rid "b") começa desligada e é ligada quando o servidor pede
+//! (low_layer). Enquanto transmite, manda a prévia (app e sala) e os números
+//! dos gráficos (evento `stats`).
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow};
 use libwebrtc::peer_connection::{OfferOptions, PeerConnection, PeerConnectionState};
 use libwebrtc::peer_connection_factory::{IceServer, PeerConnectionFactory, RtcConfiguration, native::PeerConnectionFactoryExt};
 use libwebrtc::prelude::*;
 use libwebrtc::rtp_parameters::{Priority, RtpEncodingParameters};
+use libwebrtc::rtp_sender::RtpSender;
 use libwebrtc::rtp_transceiver::{RtpTransceiverDirection, RtpTransceiverInit};
 use libwebrtc::session_description::{SdpType, SessionDescription};
 use libwebrtc::video_source::VideoResolution;
@@ -13,15 +20,22 @@ use libwebrtc::audio_source::AudioSourceOptions;
 use libwebrtc::audio_source::native::NativeAudioSource;
 use libwebrtc::video_source::native::NativeVideoSource;
 use serde_json::json;
+use tauri::{AppHandle, Emitter};
+use tokio::task::JoinHandle;
 
 use crate::audio::{self, AudioCapture, Plan};
 use crate::capture::{self, Capture, MAX_H, MAX_W};
 use crate::client::Link;
+use crate::preview::{self, PreviewFrame};
 use crate::protocol::{self, Envelope};
+use crate::stats;
 
-fn encoding(rid: &str, bitrate: u64, scale: f64) -> RtpEncodingParameters {
+/// Intervalo mínimo entre as fotos enviadas à sala (o servidor ignora < 2 s).
+const ROOM_PREVIEW_EVERY: Duration = Duration::from_millis(2900);
+
+fn encoding(rid: &str, bitrate: u64, scale: f64, active: bool) -> RtpEncodingParameters {
     RtpEncodingParameters {
-        active: true,
+        active,
         max_bitrate: Some(bitrate),
         max_framerate: Some(30.0),
         priority: Priority::Low,
@@ -69,11 +83,26 @@ fn opus_stereo(sdp: &str) -> String {
     out.join("\r\n")
 }
 
+/// Liga ou desliga a camada `rid` nos parâmetros do sender (false: não existe).
+fn set_active(p: &mut libwebrtc::rtp_parameters::RtpParameters, rid: &str, active: bool) -> bool {
+    let mut found = false;
+    for e in p.encodings.iter_mut().filter(|e| e.rid == rid) {
+        e.active = active;
+        found = true;
+    }
+    found
+}
+
 /// Transmissão em andamento.
 pub struct Publisher {
     pc: PeerConnection,
     capture: Capture,
     audio: Option<AudioCapture>,
+    video_sender: RtpSender,
+    /// Camada 360p ligada agora.
+    low: Arc<AtomicBool>,
+    /// Prévia e números; abortada no close.
+    monitor: JoinHandle<()>,
     /// Aviso quando o áudio pedido não pôde ser capturado (o vídeo segue).
     pub audio_warning: Option<String>,
 }
@@ -83,8 +112,9 @@ impl Publisher {
     /// `lobby_code`: sala em que transmitir. `on_fail` é chamado se a conexão
     /// de vídeo cair depois de conectada.
     pub async fn start(
+        app: &AppHandle,
         factory: &PeerConnectionFactory,
-        link: &Link,
+        link: &Arc<Link>,
         source_id: &str,
         audio_plan: Plan,
         lobby_code: &str,
@@ -107,7 +137,9 @@ impl Publisher {
             RtpTransceiverInit {
                 direction: RtpTransceiverDirection::SendOnly,
                 stream_ids: vec!["telinha".into()],
-                send_encodings: vec![encoding("a", 2_000_000, 1.0), encoding("b", 600_000, 2.0)],
+                // As duas entram ativas na oferta; o 360p é desligado logo depois
+                // da resposta (ver abaixo) e só volta quando o servidor pedir.
+                send_encodings: vec![encoding("a", 2_000_000, 1.0, true), encoding("b", 600_000, 2.0, true)],
             },
         )?;
         let (state_tx, mut state_rx) = tokio::sync::mpsc::unbounded_channel();
@@ -115,8 +147,11 @@ impl Publisher {
             let _ = state_tx.send(s);
         })));
 
+        let video_sender = tr.sender();
+        let shared = Arc::new(capture::Shared::default());
         let src = source_id.to_string();
-        let capture = tokio::task::spawn_blocking(move || capture::start(&src, video)).await??;
+        let sh = shared.clone();
+        let capture = tokio::task::spawn_blocking(move || capture::start(&src, video, sh)).await??;
 
         // Áudio: começa a capturar antes de negociar; se falhar, segue só com vídeo.
         let mut audio_warning = None;
@@ -161,7 +196,7 @@ impl Publisher {
         let sdp = offer.to_string();
         pc.set_local_description(offer).await?;
         let mid = tr.mid().context("sem mid de vídeo")?;
-        let mut start = json!({"offer": sdp, "videoMid": mid, "lobbyCode": lobby_code});
+        let mut start = json!({"offer": sdp, "videoMid": mid, "lobbyCode": lobby_code, "lowOnDemand": true});
         if let Some(at) = &audio_mid {
             start["audioMid"] = json!(at.mid().context("sem mid de áudio")?);
         }
@@ -170,6 +205,15 @@ impl Publisher {
         let answer = if audio_mid.is_some() { opus_stereo(answer) } else { answer.to_string() };
         pc.set_remote_description(SessionDescription::parse(&answer, SdpType::Answer).map_err(|e| anyhow!("{e:?}"))?)
             .await?;
+
+        // 360p sob demanda: desliga já. Não sai inativo na oferta porque aí o
+        // a=simulcast o marca como pausado (~b), e ligar depois sem renegociar
+        // poderia não ser encaminhado pela Cloudflare.
+        let mut params = video_sender.parameters();
+        let low_on = !(set_active(&mut params, "b", false) && video_sender.set_parameters(params).is_ok());
+        if low_on {
+            log::warn!("não deu para desligar a camada 360p; ela segue ligada");
+        }
 
         let connected = tokio::time::timeout(Duration::from_secs(15), async {
             while let Some(s) = state_rx.recv().await {
@@ -199,12 +243,31 @@ impl Publisher {
                 }
             }
         });
-        Ok(Self { pc, capture, audio: audio_capture, audio_warning })
+        let low = Arc::new(AtomicBool::new(low_on));
+        let monitor = spawn_monitor(app.clone(), link.clone(), pc.clone(), shared, low.clone());
+        Ok(Self { pc, capture, audio: audio_capture, video_sender, low, monitor, audio_warning })
+    }
+
+    /// A camada 360p está ligada?
+    pub fn low_layer(&self) -> bool {
+        self.low.load(Ordering::SeqCst)
+    }
+
+    /// Liga ou desliga a camada 360p (rid "b") sem renegociar.
+    pub fn set_low_layer(&self, enabled: bool) -> Result<()> {
+        let mut p = self.video_sender.parameters();
+        if !set_active(&mut p, "b", enabled) {
+            return Err(anyhow!("sem a camada 360p"));
+        }
+        self.video_sender.set_parameters(p).map_err(|e| anyhow!("{e:?}"))?;
+        self.low.store(enabled, Ordering::SeqCst);
+        Ok(())
     }
 
     /// Para a captura e fecha a conexão (sem avisar o backend), fora das
     /// threads do tokio: parar a captura espera a thread dela.
     pub fn close(mut self) {
+        self.monitor.abort();
         tokio::task::spawn_blocking(move || {
             if let Some(mut a) = self.audio.take() {
                 a.stop();
@@ -215,9 +278,78 @@ impl Publisher {
     }
 }
 
+/// A cada 1 s: números (evento `stats`) e prévia nítida (evento `preview`);
+/// a cada ~3 s, a foto pequena para a sala (stream_preview_send).
+fn spawn_monitor(app: AppHandle, link: Arc<Link>, pc: PeerConnection, shared: Arc<capture::Shared>, low: Arc<AtomicBool>) -> JoinHandle<()> {
+    tokio::spawn(async move {
+        let t0 = Instant::now();
+        let mut tick = tokio::time::interval(Duration::from_secs(1));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut prev: Option<stats::Sample> = None;
+        let mut shown: Option<Arc<PreviewFrame>> = None;
+        let mut room_sent: Option<(Arc<PreviewFrame>, Instant)> = None;
+        loop {
+            tick.tick().await;
+            if let Ok(list) = pc.get_stats().await {
+                let cur = stats::sample(&list, t0.elapsed().as_secs_f64(), shared.late_frames.load(Ordering::Relaxed));
+                if let Some(p) = &prev {
+                    let _ = app.emit("stats", stats::rates(p, &cur, low.load(Ordering::SeqCst)));
+                }
+                prev = Some(cur);
+            }
+
+            let latest = shared.preview.lock().unwrap().clone();
+            let Some(frame) = latest else { continue };
+            let local = !shown.as_ref().is_some_and(|f| Arc::ptr_eq(f, &frame));
+            let room = match &room_sent {
+                None => true,
+                Some((f, at)) => !Arc::ptr_eq(f, &frame) && at.elapsed() >= ROOM_PREVIEW_EVERY,
+            };
+            if !local && !room {
+                continue;
+            }
+            let f = frame.clone();
+            let Ok((local_url, room_url)) = tokio::task::spawn_blocking(move || {
+                (local.then(|| preview::local_preview(&f)).flatten(), room.then(|| preview::room_preview(&f)).flatten())
+            })
+            .await
+            else {
+                continue;
+            };
+            if local {
+                shown = Some(frame.clone());
+                if let Some(u) = local_url {
+                    let _ = app.emit("preview", u);
+                }
+            }
+            if room {
+                room_sent = Some((frame, Instant::now()));
+                match room_url {
+                    Some(u) => {
+                        link.send(Envelope::new("stream_preview_send", json!({ "image": u })));
+                    }
+                    None => log::warn!("prévia da sala passou do limite; pulando"),
+                }
+            }
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests {
-    use super::opus_stereo;
+    use super::{encoding, opus_stereo, set_active};
+    use libwebrtc::rtp_parameters::RtpParameters;
+
+    #[test]
+    fn liga_e_desliga_a_camada_360p() {
+        let mut p = RtpParameters::default();
+        p.encodings = vec![encoding("a", 2_000_000, 1.0, true), encoding("b", 600_000, 2.0, false)];
+        assert!(set_active(&mut p, "b", true));
+        assert!(p.encodings[0].active && p.encodings[1].active);
+        assert!(set_active(&mut p, "b", false));
+        assert!(p.encodings[0].active && !p.encodings[1].active);
+        assert!(!set_active(&mut p, "c", true));
+    }
 
     #[test]
     fn opus_vira_estereo() {

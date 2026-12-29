@@ -23,3 +23,46 @@ body,
 body {
   @apply bg-bg text-text font-sans antialiased select-none;
 }
+
+@layer base {
+  body {
+    cursor: default;
+  }
+  input:not([type="radio"], [type="checkbox"]),
+  textarea {
+    @apply select-text;
+    cursor: text;
+  }
+  button,
+  label,
+  select,
+  input[type="radio"],
+  input[type="checkbox"] {
+    cursor: pointer;
+  }
+  button:disabled {
+    cursor: default;
+  }
+}
+
+/* Destaque sutil para "há atualização": brilho lento em volta do botão. */
+@keyframes glow-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-accent) 0%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 10px 0 color-mix(in srgb, var(--color-accent) 40%, transparent);
+  }
+}
+
+.glow {
+  animation: glow-pulse 2.5s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .glow {
+    animation: none;
+    box-shadow: 0 0 6px 0 color-mix(in srgb, var(--color-accent) 40%, transparent);
+  }
+}

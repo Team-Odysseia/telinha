@@ -2,6 +2,9 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+/// Versão do protocolo (espelha ProtocolVersion de packages/protocol e do backend).
+pub const PROTOCOL_VERSION: u32 = 2;
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Envelope {
     #[serde(rename = "type")]
@@ -79,6 +82,12 @@ pub struct StreamIdleWarning {
     pub seconds_left: u32,
 }
 
+/// low_layer (servidor → app) e low_layer_ack (app → servidor): camada 360p (rid "b").
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct LowLayer {
+    pub enabled: bool,
+}
+
 /// Normaliza o código digitado: maiúsculas, sem espaços, com hífen no meio.
 pub fn normalize_code(raw: &str) -> String {
     let c: String = raw.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>().to_uppercase();
@@ -125,6 +134,20 @@ mod tests {
     fn envelope_sem_payload() {
         let s = serde_json::to_string(&Envelope::new("stream_ready", Value::Null)).unwrap();
         assert_eq!(s, r#"{"type":"stream_ready"}"#);
+    }
+
+    #[test]
+    fn mesma_versao_do_protocolo_que_o_site() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../packages/protocol/src/index.ts");
+        let ts = std::fs::read_to_string(path).unwrap();
+        assert!(ts.contains(&format!("export const ProtocolVersion = {PROTOCOL_VERSION};")), "ProtocolVersion diferente em {path}");
+    }
+
+    #[test]
+    fn low_layer() {
+        let l: LowLayer = serde_json::from_value(json!({"enabled": true})).unwrap();
+        assert!(l.enabled);
+        assert_eq!(serde_json::to_value(LowLayer { enabled: false }).unwrap(), json!({"enabled": false}));
     }
 
     #[test]
