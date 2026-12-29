@@ -1,3 +1,4 @@
+mod audio;
 mod capture;
 mod client;
 mod controller;
@@ -43,8 +44,23 @@ async fn list_sources() -> Result<Vec<Source>, String> {
 }
 
 #[tauri::command]
-async fn start_stream(source_id: String, ctrl: Ctrl<'_>) -> Result<(), String> {
-    ctrl.inner().start_stream(source_id).await
+async fn start_stream(source_id: String, audio: Option<audio::AudioChoice>, ctrl: Ctrl<'_>) -> Result<(), String> {
+    ctrl.inner().start_stream(source_id, audio.unwrap_or_default()).await
+}
+
+#[tauri::command]
+async fn list_audio_apps() -> Result<Vec<audio::AudioApp>, String> {
+    tauri::async_runtime::spawn_blocking(audio::list_apps).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_audio_exclude(ctrl: Ctrl<'_>) -> Vec<String> {
+    ctrl.audio_exclude()
+}
+
+#[tauri::command]
+fn set_audio_exclude(list: Vec<String>, ctrl: Ctrl<'_>) {
+    ctrl.set_audio_exclude(list)
 }
 
 #[tauri::command]
@@ -195,7 +211,7 @@ pub fn run() {
                 api.prevent_close();
             }
         })
-        .invoke_handler(tauri::generate_handler![get_state, pair, confirm_pair, pending_pair, pending_update, install_update, unpair, list_sources, start_stream, stop_stream])
+        .invoke_handler(tauri::generate_handler![get_state, pair, confirm_pair, pending_pair, pending_update, install_update, unpair, list_sources, start_stream, stop_stream, list_audio_apps, get_audio_exclude, set_audio_exclude])
         .build(tauri::generate_context!())
         .expect("erro ao iniciar o Telinha");
     app.run(|app, ev| {

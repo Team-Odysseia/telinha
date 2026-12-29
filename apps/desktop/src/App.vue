@@ -20,8 +20,15 @@ interface UiState {
   viewers: number;
   idleWarning: number | null;
   error: string | null;
+  warning: string | null;
   apiUrl: string;
 }
+interface AudioApp {
+  id: string;
+  name: string;
+  playing: boolean;
+}
+type AudioMode = "auto" | "none" | "system" | "apps";
 interface Source {
   id: string;
   kind: "screen" | "window";
@@ -39,6 +46,11 @@ const highlight = ref(false);
 const pairConfirm = ref<string | null>(null);
 const confirmUnpair = ref(false);
 const update = ref<string | null>(null);
+const audioMode = ref<AudioMode>("auto");
+const audioApps = ref<AudioApp[]>([]);
+const chosenApps = ref<string[]>([]);
+const showExclude = ref(false);
+const excludeText = ref("");
 const unlisten: UnlistenFn[] = [];
 
 const screens = computed(() => sources.value.filter((s) => s.kind === "screen"));
@@ -62,6 +74,33 @@ async function loadSources() {
   }
 }
 
+const selectedKind = computed(() => sources.value.find((s) => s.id === selected.value)?.kind ?? "screen");
+const autoLabel = computed(() =>
+  selectedKind.value === "window" ? "Automático: só o som do app da janela" : "Automático: o computador todo, sem os apps de voz",
+);
+
+async function loadAudioApps() {
+  try {
+    audioApps.value = await invoke<AudioApp[]>("list_audio_apps");
+  } catch {
+    audioApps.value = [];
+  }
+}
+
+async function openExclude() {
+  excludeText.value = (await invoke<string[]>("get_audio_exclude")).join("\n");
+  showExclude.value = true;
+}
+
+async function saveExclude() {
+  await invoke("set_audio_exclude", { list: excludeText.value.split("\n") });
+  showExclude.value = false;
+}
+
+watch(audioMode, (m) => {
+  if (m === "apps") loadAudioApps();
+});
+
 async function pair() {
   pairing.value = true;
   pairError.value = null;
@@ -79,7 +118,8 @@ async function start() {
   if (!selected.value) return;
   highlight.value = false;
   try {
-    await invoke("start_stream", { sourceId: selected.value });
+    const audio = audioMode.value === "apps" ? { mode: "apps", apps: chosenApps.value } : { mode: audioMode.value };
+    await invoke("start_stream", { sourceId: selected.value, audio });
   } catch {
     /* o erro aparece no estado */
   }
@@ -240,13 +280,50 @@ onBeforeUnmount(() => unlisten.forEach((u) => u()));
             <span class="truncate">🪟 {{ s.title }}</span>
           </label>
         </div>
-        <p class="text-xs text-muted">Vídeo em até 720p30. Áudio chega numa próxima versão.</p>
+        <div class="flex flex-col gap-1.5 border-t border-line pt-2 text-sm">
+          <div class="flex items-center gap-2">
+            <label for="audio" class="font-semibold">Áudio</label>
+            <select id="audio" v-model="audioMode" name="audio" class="min-w-0 flex-1 rounded-lg border border-line bg-panel-2 px-2 py-1">
+              <option value="auto">{{ autoLabel }}</option>
+              <option value="system">O computador todo, sem os apps de voz</option>
+              <option value="apps">Escolher apps…</option>
+              <option value="none">Sem áudio</option>
+            </select>
+          </div>
+          <div v-if="audioMode === 'apps'" class="max-h-32 overflow-y-auto rounded-lg bg-panel-2 p-2">
+            <p v-if="!audioApps.length" class="text-xs text-muted">Nenhum app encontrado.</p>
+            <label v-for="a in audioApps" :key="a.id" class="flex items-center gap-2 py-0.5">
+              <input v-model="chosenApps" type="checkbox" :value="a.id" />
+              <span class="truncate">{{ a.name }}</span>
+              <span v-if="a.playing" class="text-xs text-ok" title="Tocando som agora">🔊</span>
+            </label>
+          </div>
+          <p v-if="audioMode !== 'none' && audioMode !== 'apps' && selectedKind === 'screen'" class="text-xs text-muted">
+            O som do navegador entra junto (inclusive transmissões que você esteja assistindo). Para evitar, use "Escolher apps".
+          </p>
+          <button class="self-start text-xs text-accent-2 hover:underline" @click="openExclude">Apps de voz que nunca entram…</button>
+          <div v-if="showExclude" class="flex flex-col gap-1.5">
+            <textarea
+              v-model="excludeText"
+              name="exclude"
+              rows="4"
+              class="rounded-lg border border-line bg-panel-2 px-2 py-1 font-mono text-xs"
+            />
+            <p class="text-xs text-muted">Um por linha; vale parte do nome do app (ex.: discord).</p>
+            <div class="flex gap-2">
+              <button class="rounded-lg bg-accent px-3 py-1 text-xs font-semibold text-bg" @click="saveExclude">Salvar</button>
+              <button class="rounded-lg border border-line px-3 py-1 text-xs" @click="showExclude = false">Cancelar</button>
+            </div>
+          </div>
+        </div>
+        <p class="text-xs text-muted">Vídeo em até 720p30.</p>
         <button class="rounded-lg bg-accent px-4 py-2.5 font-semibold text-bg disabled:opacity-50" :disabled="!canStart" @click="start">
           Transmitir
         </button>
       </section>
 
       <p v-if="state.error" class="text-sm text-danger">{{ state.error }}</p>
+      <p v-if="state.warning" class="text-sm text-accent-2">{{ state.warning }}</p>
 
       <section v-if="update && state.streaming === 'idle'" class="flex items-center gap-2 rounded-xl border border-ok/50 bg-ok/10 p-3 text-sm">
         <span>Versão {{ update }} pronta.</span>
