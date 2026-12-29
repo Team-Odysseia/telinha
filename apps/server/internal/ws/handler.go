@@ -33,7 +33,8 @@ type Options struct {
 	PingTimeout  time.Duration
 }
 
-const readLimit = 16 * 1024
+// readLimit cabe a prévia da transmissão (até protocol.PreviewMaxBytes) com folga.
+const readLimit = 64 * 1024
 
 // originPatterns converte origens completas (http://localhost:5173) nos padrões
 // de host que o websocket.Accept espera.

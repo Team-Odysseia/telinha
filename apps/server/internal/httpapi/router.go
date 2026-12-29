@@ -26,6 +26,7 @@ type Deps struct {
 	Admin    *AdminDeps
 	Apps     *AppDeps
 	AppWS    http.Handler
+	Version  *VersionDeps
 	// MaxMembers devolve o limite de pessoas por sala novo (painel admin);
 	// nil usa Config.DefaultMaxMembers.
 	MaxMembers func() int
@@ -51,6 +52,9 @@ func NewRouter(deps Deps) http.Handler {
 		api := &lobbyAPI{deps: deps, createLimit: newIPLimiter(rate.Every(time.Minute/time.Duration(n)), n)}
 		r.Post("/api/lobbies", api.create)
 		r.Get("/api/lobbies/{code}", api.get)
+	}
+	if deps.Version != nil {
+		r.Get("/api/version", versionHandler(deps.Version))
 	}
 	if deps.Apps != nil {
 		mountApps(r, deps)

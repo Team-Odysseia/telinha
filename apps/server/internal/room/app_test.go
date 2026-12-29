@@ -15,16 +15,23 @@ import (
 type fakeApps struct {
 	mu       sync.Mutex
 	online   map[uuid.UUID]bool
+	version  map[uuid.UUID]string
+	proto    map[uuid.UUID]int
 	requests []string
 	changed  map[uuid.UUID]int
 	unpaired []uuid.UUID
 }
 
 func newFakeApps() *fakeApps {
-	return &fakeApps{online: map[uuid.UUID]bool{}, changed: map[uuid.UUID]int{}}
+	return &fakeApps{online: map[uuid.UUID]bool{}, version: map[uuid.UUID]string{}, proto: map[uuid.UUID]int{},
+		changed: map[uuid.UUID]int{}}
 }
 
-func (f *fakeApps) Online(id uuid.UUID) bool { f.mu.Lock(); defer f.mu.Unlock(); return f.online[id] }
+func (f *fakeApps) Status(id uuid.UUID) protocol.AppStatus {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return protocol.AppStatus{Online: f.online[id], Version: f.version[id], Protocol: f.proto[id]}
+}
 func (f *fakeApps) RequestStream(id uuid.UUID, code string) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -238,10 +245,20 @@ func TestAppStatusOnJoin(t *testing.T) {
 	if !x.cb.Last(t, protocol.TypeAppStatus, &st) || st.Online {
 		t.Fatalf("app_status ao entrar = %+v", st)
 	}
-	apps.online[x.b] = true
-	x.e.mgr.NotifyAppStatus(x.b, true)
-	if !x.cb.Last(t, protocol.TypeAppStatus, &st) || !st.Online {
+	x.e.mgr.NotifyAppStatus(x.b, protocol.AppStatus{Online: true, Version: "0.1.2", Protocol: 2})
+	if !x.cb.Last(t, protocol.TypeAppStatus, &st) || !st.Online || st.Version != "0.1.2" || st.Protocol != 2 {
 		t.Fatalf("app_status online = %+v", st)
+	}
+	if x.cc.Count(protocol.TypeAppStatus) != 1 {
+		t.Fatal("só as abas do dispositivo recebem")
+	}
+	// Quem entra (outra aba) recebe a versão do app já conectado.
+	apps.mu.Lock()
+	apps.online[x.b], apps.version[x.b], apps.proto[x.b] = true, "0.1.2", 2
+	apps.mu.Unlock()
+	_, nb := x.e.mustJoin(t, "SALA0001", x.b)
+	if !nb.Last(t, protocol.TypeAppStatus, &st) || !st.Online || st.Version != "0.1.2" || st.Protocol != 2 {
+		t.Fatalf("app_status ao entrar = %+v", st)
 	}
 }
 
@@ -352,5 +369,24 @@ func TestChangedOnOwnerChange(t *testing.T) {
 	}
 	if apps.Changes(x.a) == na || apps.Changes(x.b) == nb {
 		t.Fatal("trocar o dono deveria avisar o antigo e o novo")
+	}
+}
+
+// Item 9: quem transmite pelo app também não assiste à própria transmissão
+// (gastaria banda à toa).
+func TestOwnerCannotWatchOwnAppStream(t *testing.T) {
+	x, _ := newAppTrio(t)
+	app := &FakeConn{}
+	if err := appMedia(x.e.mgr, x.b, app, protocol.TypeStreamStart, protocol.StreamStart{Offer: "O", VideoMid: "0"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := appMedia(x.e.mgr, x.b, app, protocol.TypeStreamReady, nil); err != nil {
+		t.Fatal(err)
+	}
+	id := streamOf(t, x.cb).ID
+	n := len(x.e.media.Calls("Subscribe"))
+	wantRef(t, handle(x.sb, protocol.TypeWatch, protocol.WatchRequest{StreamID: id, Layer: protocol.LayerLow}), protocol.ErrInvalidRequest, id)
+	if len(x.e.media.Calls("Subscribe")) != n {
+		t.Fatal("não deveria assinar na Cloudflare")
 	}
 }

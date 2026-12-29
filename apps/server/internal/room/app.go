@@ -176,6 +176,12 @@ func (m *Manager) AppMedia(ctx context.Context, id uuid.UUID, out Conn, env prot
 		if _, s = m.publishedBy(id, out); s == nil {
 			return errStreamNotFound.WithRef(protocol.RefPublish)
 		}
+	case protocol.TypeStreamPreviewSend, protocol.TypeLowLayerAck:
+		// Sem ref: uma foto atrasada da transmissão anterior não pode
+		// derrubar um stream_start que o app esteja esperando.
+		if _, s = m.publishedBy(id, out); s == nil {
+			return errStreamNotFound
+		}
 	default:
 		return errInvalid
 	}
@@ -189,6 +195,10 @@ func (m *Manager) AppMedia(ctx context.Context, id uuid.UUID, out Conn, env prot
 		return s.streamStart(ctx, env.Payload, out)
 	case protocol.TypeStreamReady:
 		return s.streamReady()
+	case protocol.TypeStreamPreviewSend:
+		return s.streamPreview(env.Payload, out)
+	case protocol.TypeLowLayerAck:
+		return s.lowLayerAck(ctx, env.Payload, out)
 	default:
 		return s.streamStop()
 	}
@@ -216,12 +226,13 @@ func (m *Manager) PresenceOf(id uuid.UUID) *protocol.AppLobby {
 	return al
 }
 
-// NotifyAppStatus avisa as abas do dispositivo que o app conectou ou caiu.
-func (m *Manager) NotifyAppStatus(id uuid.UUID, online bool) {
+// NotifyAppStatus avisa as abas do dispositivo que o app conectou (e em que
+// versão) ou caiu.
+func (m *Manager) NotifyAppStatus(id uuid.UUID, st protocol.AppStatus) {
 	for _, p := range m.presencesOf(id) {
 		p.r.mu.Lock()
 		if mem := p.r.activeLocked(p.s); mem != nil {
-			mem.conn.Send(protocol.Make(protocol.TypeAppStatus, protocol.AppStatus{Online: online}))
+			mem.conn.Send(protocol.Make(protocol.TypeAppStatus, st))
 		}
 		p.r.mu.Unlock()
 	}

@@ -20,6 +20,17 @@ import (
 // ErrNotConfigured indica que faltam as credenciais da Cloudflare.
 var ErrNotConfigured = errors.New("cloudflare: não configurado")
 
+// APIError é uma resposta HTTP fora de 2xx da API.
+type APIError struct {
+	Status      int
+	Code        string
+	Description string
+}
+
+func (e *APIError) Error() string {
+	return fmt.Sprintf("cloudflare: HTTP %d: %s %s", e.Status, e.Code, e.Description)
+}
+
 const (
 	defaultBaseURL = "https://rtc.live.cloudflare.com/v1"
 	iceTTL         = 6 * time.Hour
@@ -160,7 +171,7 @@ func (c *Client) do(ctx context.Context, method, url, token string, body, out an
 			ErrorDescription string `json:"errorDescription"`
 		}
 		_ = json.Unmarshal(raw, &e)
-		return fmt.Errorf("cloudflare: HTTP %d: %s %s", res.StatusCode, e.ErrorCode, e.ErrorDescription)
+		return &APIError{Status: res.StatusCode, Code: e.ErrorCode, Description: e.ErrorDescription}
 	}
 	if out == nil || len(raw) == 0 {
 		return nil
@@ -269,6 +280,8 @@ func (c *Client) SetLayer(ctx context.Context, sessionID, mid, rid string) error
 }
 
 // CloseTracks fecha tracks sem renegociar (force), parando o tráfego na hora.
+// HTTP 410 não é erro: o cliente já fechou a PeerConnection, a Cloudflare
+// derrubou a sessão junto e as tracks não existem mais.
 func (c *Client) CloseTracks(ctx context.Context, sessionID string, mids []string) error {
 	objs := make([]trackObject, len(mids))
 	for i, m := range mids {
@@ -278,6 +291,10 @@ func (c *Client) CloseTracks(ctx context.Context, sessionID string, mids []strin
 		"tracks": objs,
 		"force":  true,
 	})
+	var ae *APIError
+	if errors.As(err, &ae) && ae.Status == http.StatusGone {
+		return nil
+	}
 	return err
 }
 

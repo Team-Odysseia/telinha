@@ -70,6 +70,13 @@ func (f *FakeMedia) Calls(method string) []mediaCall {
 	return out
 }
 
+// CallCount conta todas as chamadas feitas até agora.
+func (f *FakeMedia) CallCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.calls)
+}
+
 // Closed diz se CloseTracks foi chamado na sessão.
 func (f *FakeMedia) Closed(session string) bool {
 	for _, c := range f.Calls("CloseTracks") {

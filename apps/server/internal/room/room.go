@@ -218,8 +218,9 @@ func (r *Room) enter(p JoinParams, flagged bool) (*Session, *protocol.Error) {
 	}
 	m.conn.Send(protocol.Make(protocol.TypeRoomState, protocol.RoomState{Lobby: r.lobbyInfo(), You: m.id.String(), Members: members, Streams: r.streamsInfoLocked()}))
 	if apps := r.mgr.opts.Apps; apps != nil {
-		m.conn.Send(protocol.Make(protocol.TypeAppStatus, protocol.AppStatus{Online: apps.Online(m.id)}))
+		m.conn.Send(protocol.Make(protocol.TypeAppStatus, apps.Status(m.id)))
 	}
+	r.sendPreviewsLocked(m.conn)
 	r.changedLocked(m.id)
 	if existing != nil {
 		r.broadcastMember(protocol.TypeMemberUpdated, m, m.id)

@@ -30,6 +30,9 @@ import (
 )
 
 func main() {
+	// JSON no stdout: o Railway lê o campo "level" (o padrão do slog vai para o
+	// stderr e tudo aparecia como erro).
+	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
 	if err := run(); err != nil {
 		slog.Error("servidor encerrado com erro", "err", err)
 		os.Exit(1)
@@ -115,6 +118,7 @@ func run() error {
 	if err := mgr.Recover(ctx); err != nil {
 		return fmt.Errorf("recuperar salas: %w", err)
 	}
+	latestApp := httpapi.NewLatestApp(httpapi.DefaultLatestAppURL, &http.Client{Timeout: 5 * time.Second}, clock)
 
 	srv := &http.Server{
 		Addr: fmt.Sprintf(":%d", cfg.Port),
@@ -131,6 +135,10 @@ func run() error {
 			WS:         ws.Handler(mgr, ids, cfg, wsOpts),
 			Apps:       &httpapi.AppDeps{Pairing: pairing, Creds: appCreds},
 			AppWS:      ws.AppHandler(hub, wsOpts),
+			Version: &httpapi.VersionDeps{
+				Server:    httpapi.ShortCommit(os.Getenv("RAILWAY_GIT_COMMIT_SHA")),
+				LatestApp: latestApp.Get,
+			},
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}

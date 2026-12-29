@@ -53,6 +53,19 @@ type stream struct {
 	// Corte por ociosidade (sem espectadores).
 	idleWarnTimer, idleStopTimer clockwork.Timer
 	idleGen                      int
+
+	// Prévia: a última foto enviada pelo publicador.
+	preview   string
+	previewAt time.Time
+
+	// Camada 360p sob demanda. lowAsked: pedimos ao publicador que a ligue
+	// (ou ela está sempre ligada, em publicadores antigos); lowOn: ele
+	// confirmou que está saindo. lowOffTimer desliga quando ninguém a quer.
+	lowOnDemand bool
+	lowAsked    bool
+	lowOn       bool
+	lowOffTimer clockwork.Timer
+	lowGen      int
 }
 
 // watch é a assinatura de um membro a uma transmissão.
@@ -60,12 +73,12 @@ type watch struct {
 	// Medição: bytes estimados, reportados pelo site e já somados ao orçamento.
 	estimated, reported, counted int64
 	readyAt, meteredAt           time.Time
-	rid                          string // camada que a Cloudflare está enviando
+	rid                          string // camada que a Cloudflare está enviando (a real)
 
 	session  string
 	videoMid string
 	mids     []string
-	layer    string
+	layer    string // camada pedida pelo cliente (a desejada é effectiveRid(layer))
 	ready    bool
 	gone     bool
 }
@@ -107,10 +120,12 @@ var mediaTypes = map[string]bool{
 	protocol.TypeSetLayer:    true,
 	protocol.TypeUnwatch:     true,
 	protocol.TypeUsageReport: true,
+	protocol.TypeLowLayerAck: true,
 }
 
 // IsMediaType diz se a mensagem é de mídia: essas falam com a Cloudflare e
-// podem demorar, então o WebSocket as trata fora do laço de leitura.
+// podem demorar, então o WebSocket as trata fora do laço de leitura. A prévia
+// (stream_preview_send) não é: só passa pela memória.
 func IsMediaType(typ string) bool { return mediaTypes[typ] }
 
 // activeLocked diz se a sessão ainda é a presença atual do membro.
@@ -142,6 +157,10 @@ func (s *Session) handleMedia(ctx context.Context, env protocol.Envelope) *proto
 		return s.unwatch(env.Payload)
 	case protocol.TypeUsageReport:
 		return s.usageReport(env.Payload)
+	case protocol.TypeLowLayerAck:
+		return s.lowLayerAck(ctx, env.Payload, nil)
+	case protocol.TypeStreamPreviewSend:
+		return s.streamPreview(env.Payload, nil)
 	}
 	return errInvalid
 }
@@ -208,7 +227,9 @@ func (s *Session) streamStart(ctx context.Context, payload json.RawMessage, out 
 		return roomBusyErr(other)
 	}
 	st := &stream{pub: out, id: uuid.NewString(), owner: s.id, videoMid: req.VideoMid, audioMid: req.AudioMid,
-		hasAudio: req.AudioMid != "", watchers: map[uuid.UUID]*watch{}}
+		hasAudio: req.AudioMid != "", watchers: map[uuid.UUID]*watch{},
+		// Publicador antigo: as duas camadas sempre ligadas.
+		lowOnDemand: req.LowOnDemand, lowAsked: !req.LowOnDemand, lowOn: !req.LowOnDemand}
 	r.streams[st.id] = st
 	r.byOwner[s.id] = st
 	r.mu.Unlock()
@@ -306,6 +327,7 @@ func (r *Room) endStreamLocked(st *stream, reason string) {
 		st.readyTimer.Stop()
 	}
 	r.stopIdleLocked(st)
+	r.stopLowOffLocked(st)
 	ended := protocol.Make(protocol.TypeStreamEnded, protocol.StreamEnded{StreamID: st.id, Reason: reason})
 	if st.ready {
 		r.broadcast(ended, uuid.Nil)
@@ -384,7 +406,6 @@ func (s *Session) watch(ctx context.Context, payload json.RawMessage) *protocol.
 	if _, ok := layerRid[req.Layer]; !ok {
 		return errInvalid.WithRef(ref)
 	}
-	rid := r.mgr.effectiveRid(req.Layer)
 	media := r.mgr.opts.Media
 	if media == nil {
 		return errMediaUnavailable.WithRef(ref)
@@ -407,9 +428,11 @@ func (s *Session) watch(ctx context.Context, payload json.RawMessage) *protocol.
 		r.mu.Unlock()
 		return errInvalid.WithRef(ref)
 	}
-	w := &watch{layer: req.Layer, rid: rid}
+	w := &watch{layer: req.Layer}
+	w.rid = r.targetRidLocked(st, w)
 	st.watchers[s.id] = w
-	pubSession, hasAudio := st.session, st.hasAudio
+	r.updateLowLocked(st)
+	pubSession, hasAudio, rid := st.session, st.hasAudio, w.rid
 	r.mu.Unlock()
 
 	tracks := []cloudflare.RemoteTrack{{SessionID: pubSession, TrackName: trackVideo, PreferredRid: rid}}
@@ -438,6 +461,7 @@ func (s *Session) watch(ctx context.Context, payload json.RawMessage) *protocol.
 	if err != nil {
 		slog.Warn("falha ao assinar na Cloudflare", "err", err)
 		delete(st.watchers, s.id)
+		r.updateLowLocked(st)
 		r.closeAsync([]closeJob{{session, mids}})
 		return errMediaUnavailable.WithRef(ref)
 	}
@@ -493,13 +517,14 @@ func (s *Session) watchAnswer(ctx context.Context, payload json.RawMessage) *pro
 	err := r.mgr.opts.Media.Renegotiate(ctx, session, req.Answer)
 
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	if w.gone {
+		r.mu.Unlock()
 		return errStreamNotFound.WithRef(ref)
 	}
 	if err != nil {
 		slog.Warn("falha ao renegociar na Cloudflare", "err", err)
 		r.removeWatchLocked(st, s.id, w)
+		r.mu.Unlock()
 		return errMediaUnavailable.WithRef(ref)
 	}
 	w.ready = true
@@ -509,6 +534,10 @@ func (s *Session) watchAnswer(ctx context.Context, payload json.RawMessage) *pro
 		m.conn.Send(protocol.Make(protocol.TypeWatchReady, protocol.StreamRef{StreamID: st.id}))
 	}
 	r.broadcastViewersLocked(st)
+	// A camada pode ter mudado durante a negociação (360p ligado, teto do admin).
+	jobs := r.layerJobsLocked(st, w)
+	r.mu.Unlock()
+	r.mgr.applyLayerJobs(ctx, jobs)
 	return nil
 }
 
@@ -522,15 +551,16 @@ func (s *Session) setLayer(ctx context.Context, payload json.RawMessage) *protoc
 	if _, ok := layerRid[req.Layer]; !ok {
 		return errInvalid.WithRef(ref)
 	}
-	rid := r.mgr.effectiveRid(req.Layer)
 	r.mu.Lock()
-	_, w := r.watchLocked(s, req.StreamID)
+	st, w := r.watchLocked(s, req.StreamID)
 	if w == nil {
 		r.mu.Unlock()
 		return errStreamNotFound.WithRef(ref)
 	}
+	w.layer = req.Layer
+	r.updateLowLocked(st)
+	rid := r.targetRidLocked(st, w)
 	if w.rid == rid {
-		w.layer = req.Layer
 		r.mu.Unlock()
 		return nil
 	}
@@ -542,7 +572,7 @@ func (s *Session) setLayer(ctx context.Context, payload json.RawMessage) *protoc
 		return errMediaUnavailable.WithRef(ref)
 	}
 	r.mu.Lock()
-	w.layer, w.rid = req.Layer, rid
+	w.rid = rid
 	r.mu.Unlock()
 	return nil
 }
@@ -576,6 +606,7 @@ func (r *Room) removeWatchLocked(st *stream, id uuid.UUID, w *watch) {
 	if w.ready && st.ready && !st.ended {
 		r.broadcastViewersLocked(st)
 	}
+	r.updateLowLocked(st)
 }
 
 // removeWatchesOfLocked encerra todas as assinaturas de um membro que saiu.
@@ -751,14 +782,7 @@ func (m *Manager) addUsage(delta int64) {
 // ApplyQualityCap leva as assinaturas atuais para a camada que o teto de
 // qualidade permite (chamado quando o admin muda o teto).
 func (m *Manager) ApplyQualityCap(ctx context.Context) {
-	type job struct {
-		r       *Room
-		w       *watch
-		session string
-		mid     string
-		rid     string
-	}
-	var jobs []job
+	var jobs []layerJob
 	m.mu.Lock()
 	rooms := make([]*Room, 0, len(m.rooms))
 	for _, r := range m.rooms {
@@ -768,23 +792,13 @@ func (m *Manager) ApplyQualityCap(ctx context.Context) {
 	for _, r := range rooms {
 		r.mu.Lock()
 		for _, st := range r.streams {
-			for _, w := range st.watchers {
-				if rid := m.effectiveRid(w.layer); w.ready && !w.gone && rid != w.rid {
-					jobs = append(jobs, job{r, w, w.session, w.videoMid, rid})
-				}
-			}
+			// O teto muda quem quer o 360p: liga ou agenda o desligamento.
+			r.updateLowLocked(st)
+			jobs = append(jobs, r.layerJobsLocked(st, nil)...)
 		}
 		r.mu.Unlock()
 	}
-	for _, j := range jobs {
-		if err := m.opts.Media.SetLayer(ctx, j.session, j.mid, j.rid); err != nil {
-			slog.Warn("falha ao aplicar o teto de qualidade", "err", err)
-			continue
-		}
-		j.r.mu.Lock()
-		j.w.rid = j.rid
-		j.r.mu.Unlock()
-	}
+	m.applyLayerJobs(ctx, jobs)
 }
 
 // LockAll encerra todas as transmissões porque a cota acabou (ou o admin travou).
