@@ -2,7 +2,7 @@
 
 O app desktop desta build fala com o backend em `http://localhost:8080`
 (definido em `apps/desktop/.env`, `VITE_API_URL`). Depois do deploy, gere outra build
-apontando para `https://api.telinha.<seu-dominio>`.
+apontando para `https://api.telinha.odysseia.dev`.
 
 ## 1. Subir o backend e o site
 

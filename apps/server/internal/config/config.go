@@ -2,6 +2,7 @@
 package config
 
 import (
+	"fmt"
 	"time"
 
 	"github.com/caarlos0/env/v11"
@@ -32,5 +33,16 @@ type Config struct {
 
 // Load lê a configuração do ambiente.
 func Load() (Config, error) {
-	return env.ParseAs[Config]()
+	cfg, err := env.ParseAs[Config]()
+	if err != nil {
+		return cfg, err
+	}
+	// A trava precisa disparar antes de a cota grátis acabar.
+	if cfg.BudgetLockGB <= 0 || cfg.BudgetLockGB > cfg.BudgetFreeGB {
+		return cfg, fmt.Errorf("BUDGET_LOCK_GB (%d) precisa estar entre 1 e BUDGET_FREE_GB (%d)", cfg.BudgetLockGB, cfg.BudgetFreeGB)
+	}
+	if cfg.BudgetWarnPercent < 1 || cfg.BudgetWarnPercent > 100 {
+		return cfg, fmt.Errorf("BUDGET_WARN_PERCENT (%d) precisa estar entre 1 e 100", cfg.BudgetWarnPercent)
+	}
+	return cfg, nil
 }

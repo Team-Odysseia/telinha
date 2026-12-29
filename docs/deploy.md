@@ -4,8 +4,8 @@ Três peças:
 
 | Peça | Onde | Endereço sugerido |
 |---|---|---|
-| Backend (Go) + Postgres 18 | Railway | `api.telinha.<seu-dominio>` |
-| Site (Vue) | Cloudflare Pages | `telinha.<seu-dominio>` |
+| Backend (Go) + Postgres 18 | Railway | `api.telinha.odysseia.dev` |
+| Site (Vue) | Cloudflare Pages | `telinha.odysseia.dev` |
 | Vídeo | Cloudflare Realtime (já configurado) | — |
 
 ## 1. Railway: banco
@@ -18,13 +18,14 @@ Três peças:
 
 1. **New → GitHub Repo → Team-Odysseia/telinha**.
 2. Em **Settings**:
+   - **Source → Branch:** `main` (só o merge da `dev` publica)
    - **Root Directory:** `apps/server`
    - **Config file path:** `/apps/server/railway.json` (já define Dockerfile, healthcheck em `/healthz` e 1 réplica)
 3. Em **Variables** (copie os valores do seu `apps/server/.env` local):
 
    ```
    DATABASE_URL=${{Postgres.DATABASE_URL}}
-   ALLOWED_ORIGINS=https://telinha.<seu-dominio>
+   ALLOWED_ORIGINS=https://telinha.odysseia.dev
    CLIENT_IP_HEADER=X-Real-IP
    CLOUDFLARE_REALTIME_APP_ID=...
    CLOUDFLARE_REALTIME_APP_TOKEN=...
@@ -38,7 +39,7 @@ Três peças:
    ```
 
    O Railway define `PORT` sozinho.
-4. Em **Settings → Networking → Custom Domain**, adicione `api.telinha.<seu-dominio>`.
+4. Em **Settings → Networking → Custom Domain**, adicione `api.telinha.odysseia.dev`.
    O Railway mostra um CNAME: crie-o na Cloudflare (DNS) **com a nuvem cinza (DNS only)**.
    Assim o Railway vê o IP real de quem acessa (`X-Real-IP`).
 5. Ainda em Networking, **remova o domínio `*.up.railway.app`** gerado: com ele, dá para
@@ -47,31 +48,39 @@ Três peças:
 ## 3. Cloudflare Pages: site
 
 1. **Workers & Pages → Create → Pages → Connect to Git → Team-Odysseia/telinha**.
-2. Configuração de build:
+2. Configuração de build (**Production branch:** `main`; em **Preview deployments**, deixe só a `dev` ou desligue):
    - **Framework preset:** None
    - **Build command:** `npx -y pnpm@12.30.1 install --frozen-lockfile && npx -y pnpm@12.30.1 --filter @telinha/web build`
    - **Build output directory:** `apps/web/dist`
 3. **Environment variables (Production):**
 
    ```
-   VITE_API_URL=https://api.telinha.<seu-dominio>
+   VITE_API_URL=https://api.telinha.odysseia.dev
    VITE_DEV_PUBLISH=false
    NODE_VERSION=22
    SKIP_DEPENDENCY_INSTALL=1
+   VITE_APP_DOWNLOAD_URL=https://telinha.odysseia.dev/baixar
    ```
 
-4. **Custom domains → `telinha.<seu-dominio>`** (a Cloudflare cria o DNS sozinha).
+4. **Custom domains → `telinha.odysseia.dev`** (a Cloudflare cria o DNS sozinha).
 
 Rotas como `/l/ABCD2345` e `/admin` funcionam porque o Pages trata o projeto como SPA
 (não há `404.html`).
 
 ## 4. Conferir
 
-- `https://api.telinha.<seu-dominio>/healthz` responde `ok`.
+- `https://api.telinha.odysseia.dev/healthz` responde `ok`.
 - Abra o site, crie uma sala, entre pelo link noutro navegador.
-- `https://telinha.<seu-dominio>/admin` com o `ADMIN_SECRET`: consumo do mês e a sala aparecem;
+- `https://telinha.odysseia.dev/admin` com o `ADMIN_SECRET`: consumo do mês e a sala aparecem;
   o IP mostrado deve ser o seu IP real, não um IP do Railway.
 
-## Depois do primeiro deploy
+## 5. GitHub
 
-O fluxo de git muda: trabalho vai para a branch `dev` e só entra na `main` (que faz deploy) por merge.
+- **Settings → Secrets and variables → Actions → Variables:** `TELINHA_API_URL=https://api.telinha.odysseia.dev`
+  (o CI embute esse endereço no app do Windows).
+- Depois do primeiro merge: **Settings → Branches → proteger a `main`** (só entra por PR).
+
+## Fluxo
+
+Trabalho vai para a branch `dev`; PR `dev` → `main` quando estiver testado. O merge na `main` publica o backend
+(Railway), o site (Pages) e, se o app mudou, a release do Windows.
