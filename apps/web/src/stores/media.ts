@@ -18,7 +18,7 @@ import type {
 import { chooseLayer, QualityMonitor, type Layer } from "../lib/layer";
 import { createPeerConnection, SIMULCAST_ENCODINGS, waitConnected, waitIce, opusStereo } from "../lib/rtc";
 import { useToast } from "../lib/toast";
-import { createFrameGrabber, grabPreview, isPreviewImage, PREVIEW_INTERVAL_MS, type FrameGrabber } from "../lib/preview";
+import { createFrameGrabber, grabPreview, isPreviewImage, PREVIEW_EVERY_MS, PREVIEW_INTERVAL_MS, type FrameGrabber } from "../lib/preview";
 import { useRoomStore } from "./room";
 
 export interface WatchState {
@@ -49,7 +49,7 @@ const endedText = (reason: string) => (reason === "budget_locked" ? QUOTA_TEXT :
 export const useMediaStore = defineStore("media", () => {
   const streams = ref<Record<string, StreamInfo>>({});
   const watching = ref<Record<string, WatchState>>({});
-  // Última foto (data URL JPEG) de cada transmissão, a cada ~3 s.
+  // Última foto (data URL JPEG) de cada transmissão (uma por minuto).
   const previews = ref<Record<string, string>>({});
   const publishing = ref<PublishPhase>("idle");
   const iceServers = ref<RTCIceServer[] | null>(null);
@@ -281,7 +281,7 @@ export const useMediaStore = defineStore("media", () => {
     }
   }
 
-  /** Foto da transmissão para a sala, a cada 3 s enquanto ao vivo. */
+  /** Foto da transmissão para a sala: a primeira assim que houver quadro, depois uma a cada 60 s. */
   function startPreviews(track: MediaStreamTrack) {
     stopPreviews();
     try {
@@ -290,10 +290,17 @@ export const useMediaStore = defineStore("media", () => {
       return; // sem prévia: a sala mostra o card sem imagem
     }
     const g = grabber;
+    let sinceLast: number | null = null; // ms desde a última foto enviada (null: nenhuma ainda)
     previewTimer = setInterval(() => {
       if (grabber !== g || publishing.value !== "live") return;
+      if (sinceLast !== null) {
+        sinceLast += PREVIEW_INTERVAL_MS;
+        if (sinceLast < PREVIEW_EVERY_MS) return;
+      }
       const image = grabPreview(g);
-      if (image) send("stream_preview_send", { image });
+      if (!image) return;
+      send("stream_preview_send", { image });
+      sinceLast = 0;
     }, PREVIEW_INTERVAL_MS);
   }
 

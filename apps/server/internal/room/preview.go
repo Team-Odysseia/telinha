@@ -11,7 +11,7 @@ import (
 )
 
 // previewMinInterval: fotos que chegam antes disso são ignoradas (o
-// publicador manda a cada ~3 s; isso só segura quem manda demais).
+// publicador manda uma por minuto; isso só segura quem manda demais).
 const previewMinInterval = 2 * time.Second
 
 // validPreview confere o formato da foto: data URL JPEG em base64, no limite.

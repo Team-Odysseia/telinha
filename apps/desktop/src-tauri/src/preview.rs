@@ -1,7 +1,7 @@
 //! Prévia da transmissão: quadro reduzido (média por blocos) e JPEG em data URL.
 //!
 //! A captura guarda um quadro de ~480 px por segundo num slot compartilhado; o
-//! publicador codifica para a janela do app (1 s) e para a sala (3 s, 320 px).
+//! publicador codifica para a janela do app (1 s) e para a sala (a cada 60 s, 320 px).
 use base64::Engine;
 
 /// Largura da prévia mostrada no próprio app.

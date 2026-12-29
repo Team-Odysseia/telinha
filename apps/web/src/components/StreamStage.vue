@@ -30,7 +30,7 @@ const preview = computed(() => (current.value ? (media.previews[current.value.id
           <img v-if="preview" :src="preview" alt="Prévia da sua transmissão" class="h-full w-full object-contain" />
           <div v-else class="flex h-full items-center justify-center text-sm text-muted">A prévia aparece em alguns segundos…</div>
         </div>
-        <p class="text-xs text-muted">É isso que a sala vê no convite para assistir (atualiza a cada 3 s).</p>
+        <p class="text-xs text-muted">É isso que a sala vê no convite para assistir (atualiza a cada minuto).</p>
       </div>
 
       <!-- Quem assiste: foto borrada da transmissão; clicar assiste. -->

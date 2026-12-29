@@ -1,8 +1,12 @@
 // Foto da transmissão para a sala: o publicador do navegador desenha o vídeo
-// num canvas pequeno e manda um JPEG a cada 3 s (o servidor repassa).
+// num canvas pequeno e manda um JPEG logo no começo e depois a cada 60 s (o
+// servidor repassa).
 import { PreviewMaxBytes, PreviewPrefix } from "@telinha/protocol";
 
+/** De quanto em quanto tempo tenta pegar um quadro (até sair a primeira foto). */
 export const PREVIEW_INTERVAL_MS = 3000;
+/** Depois da primeira, uma foto nova a cada 60 s. */
+export const PREVIEW_EVERY_MS = 60_000;
 export const PREVIEW_WIDTH = 320;
 const QUALITIES = [0.6, 0.4];
 

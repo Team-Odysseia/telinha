@@ -459,21 +459,23 @@ describe("media store", () => {
       expect(sentOf("low_layer_ack")).toHaveLength(0);
     });
 
-    it("ao vivo, manda a prévia a cada 3 s; para junto com a transmissão", async () => {
+    it("ao vivo, manda a primeira prévia logo e depois a cada 60 s; para junto com a transmissão", async () => {
       const g = fakeGrabber([null, JPEG, JPEG + "2", JPEG + "3"]);
       vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
       try {
         const media = await publishLive();
-        await vi.advanceTimersByTimeAsync(3000); // sem quadro ainda
+        await vi.advanceTimersByTimeAsync(3000); // sem quadro ainda: tenta de novo em 3 s
         expect(sentOf("stream_preview_send")).toHaveLength(0);
         await vi.advanceTimersByTimeAsync(3000);
         expect(sentOf("stream_preview_send")).toEqual([{ type: "stream_preview_send", payload: { image: JPEG } }]);
         expect(g.quality.at(-1)).toBe(0.6);
+        await vi.advanceTimersByTimeAsync(57_000);
+        expect(sentOf("stream_preview_send")).toHaveLength(1);
         await vi.advanceTimersByTimeAsync(3000);
         expect(sentOf("stream_preview_send")).toHaveLength(2);
         media.stopPublishing();
         expect(g.closed).toBe(true);
-        await vi.advanceTimersByTimeAsync(9000);
+        await vi.advanceTimersByTimeAsync(120_000);
         expect(sentOf("stream_preview_send")).toHaveLength(2);
       } finally {
         vi.useRealTimers();

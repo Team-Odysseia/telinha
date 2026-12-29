@@ -31,7 +31,7 @@ use crate::protocol::{self, Envelope};
 use crate::stats;
 
 /// Intervalo mínimo entre as fotos enviadas à sala (o servidor ignora < 2 s).
-const ROOM_PREVIEW_EVERY: Duration = Duration::from_millis(2900);
+const ROOM_PREVIEW_EVERY: Duration = Duration::from_millis(59_900);
 
 fn encoding(rid: &str, bitrate: u64, scale: f64, active: bool) -> RtpEncodingParameters {
     RtpEncodingParameters {
@@ -279,7 +279,7 @@ impl Publisher {
 }
 
 /// A cada 1 s: números (evento `stats`) e prévia nítida (evento `preview`);
-/// a cada ~3 s, a foto pequena para a sala (stream_preview_send).
+/// a foto pequena para a sala (stream_preview_send): a primeira logo, depois a cada ~60 s.
 fn spawn_monitor(app: AppHandle, link: Arc<Link>, pc: PeerConnection, shared: Arc<capture::Shared>, low: Arc<AtomicBool>) -> JoinHandle<()> {
     tokio::spawn(async move {
         let t0 = Instant::now();
