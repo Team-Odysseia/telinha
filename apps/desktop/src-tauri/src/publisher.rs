@@ -118,7 +118,8 @@ pub struct Publisher {
 impl Publisher {
     /// Captura a fonte, negocia com o backend e espera conectar.
     /// `lobby_code`: sala em que transmitir. `on_fail` é chamado se a conexão
-    /// de vídeo cair depois de conectada.
+    /// de vídeo cair depois de conectada; `on_source_gone`, se a tela ou janela
+    /// capturada deixar de existir (ex.: o jogo fechou).
     pub async fn start(
         app: &AppHandle,
         factory: &PeerConnectionFactory,
@@ -128,6 +129,7 @@ impl Publisher {
         lobby_code: &str,
         live_sink: Arc<preview::LiveSink>,
         on_fail: impl FnOnce() + Send + 'static,
+        on_source_gone: impl FnOnce() + Send + 'static,
     ) -> Result<Self> {
         let ice = link.request(Envelope::new("ice_request", json!({})), "ice_servers").await?;
         let ice: protocol::IceServers = serde_json::from_value(ice).context("ice_servers inválido")?;
@@ -242,7 +244,7 @@ impl Publisher {
         });
         let low = Arc::new(AtomicBool::new(low_on));
         let live_preview = spawn_live_preview(shared.clone(), live_sink);
-        let monitor = spawn_monitor(app.clone(), link.clone(), pc.clone(), shared.clone(), low.clone());
+        let monitor = spawn_monitor(app.clone(), link.clone(), pc.clone(), shared.clone(), low.clone(), Box::new(on_source_gone));
         Ok(Self {
             pc,
             capture,
@@ -321,9 +323,16 @@ pub async fn start_audio(plan: Plan, source: NativeAudioSource) -> (Option<Audio
     }
 }
 
-/// A cada 1 s: números (evento `stats`); a foto pequena para a sala
+/// A cada 1 s: confere se a fonte acabou; números (evento `stats`); a foto pequena para a sala
 /// (stream_preview_send): a primeira logo, depois a cada ~60 s.
-fn spawn_monitor(app: AppHandle, link: Arc<Link>, pc: PeerConnection, shared: Arc<capture::Shared>, low: Arc<AtomicBool>) -> JoinHandle<()> {
+fn spawn_monitor(
+    app: AppHandle,
+    link: Arc<Link>,
+    pc: PeerConnection,
+    shared: Arc<capture::Shared>,
+    low: Arc<AtomicBool>,
+    on_source_gone: Box<dyn FnOnce() + Send>,
+) -> JoinHandle<()> {
     tokio::spawn(async move {
         let t0 = Instant::now();
         let mut tick = tokio::time::interval(Duration::from_secs(1));
@@ -333,6 +342,11 @@ fn spawn_monitor(app: AppHandle, link: Arc<Link>, pc: PeerConnection, shared: Ar
         let mut room_sent: Option<(Arc<PreviewFrame>, Instant)> = None;
         loop {
             tick.tick().await;
+            // A fonte acabou (a troca de tela limpa o sinal): encerra a transmissão.
+            if shared.source_gone.load(Ordering::SeqCst) {
+                on_source_gone();
+                return;
+            }
             if let Ok(list) = pc.get_stats().await {
                 let cur = stats::sample(&list, t0.elapsed().as_secs_f64(), shared.counters());
                 if let Some(p) = &prev {

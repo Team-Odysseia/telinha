@@ -78,6 +78,14 @@ pub fn show_window(app: &AppHandle) {
     }
 }
 
+fn source_gone_message(window: bool) -> &'static str {
+    if window {
+        "A janela que você transmitia foi fechada. A transmissão foi encerrada."
+    } else {
+        "A tela que você transmitia não está mais disponível. A transmissão foi encerrada."
+    }
+}
+
 fn ended_message(reason: &str) -> Option<String> {
     let m = match reason {
         "idle" => "A transmissão parou: ninguém assistiu por 5 minutos.",
@@ -377,7 +385,11 @@ impl Controller {
         let on_fail = move || {
             tauri::async_runtime::spawn(async move { me.on_video_failed(my).await });
         };
-        match Publisher::start(&self.app, &self.factory, &link, &source_id, plan, &code, self.live_preview.clone(), on_fail).await {
+        let me = self.clone();
+        let on_source_gone = move || {
+            tauri::async_runtime::spawn(async move { me.on_source_gone(my).await });
+        };
+        match Publisher::start(&self.app, &self.factory, &link, &source_id, plan, &code, self.live_preview.clone(), on_fail, on_source_gone).await {
             Ok(p) => {
                 let warning = p.audio_warning.clone();
                 let mut slot = self.publisher.lock().unwrap();
@@ -492,6 +504,16 @@ impl Controller {
         if self.generation.load(Ordering::SeqCst) == my {
             self.stop_stream().await;
             self.update(|s| s.error = Some("A conexão de vídeo caiu. Transmita de novo.".into()));
+        }
+    }
+
+    /// A tela ou janela transmitida deixou de existir: encerra (vídeo congelado com o
+    /// áudio seguindo não serve para ninguém).
+    async fn on_source_gone(self: &Arc<Self>, my: u64) {
+        if self.generation.load(Ordering::SeqCst) == my {
+            let window = self.snapshot().source.is_some_and(|s| s.starts_with("window:"));
+            self.stop_stream().await;
+            self.update(|s| s.error = Some(source_gone_message(window).into()));
         }
     }
 
