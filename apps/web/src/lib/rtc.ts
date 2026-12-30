@@ -20,8 +20,8 @@ export function createPeerConnection(iceServers: RTCIceServer[]): RTCPeerConnect
  * publicador desliga o b logo depois da resposta e só religa com low_layer.
  */
 export const SIMULCAST_ENCODINGS: RTCRtpEncodingParameters[] = [
-  { rid: "a", maxBitrate: 2_000_000, maxFramerate: 30 },
-  { rid: "b", scaleResolutionDownBy: 2, maxBitrate: 600_000, maxFramerate: 30 },
+  { rid: "a", maxBitrate: 3_500_000, maxFramerate: 30 },
+  { rid: "b", scaleResolutionDownBy: 2, maxBitrate: 800_000, maxFramerate: 30 },
 ];
 
 /** Espera a coleta de candidatos ICE terminar (ou o prazo). */
@@ -84,4 +84,14 @@ export function opusStereo(sdp: string): string {
       return prefix + [...params, "stereo=1", "sprop-stereo=1"].join(";");
     })
     .join("\r\n");
+}
+
+/** Buffer de reprodução pedido ao navegador (ms): troca ~¼ s de atraso por vídeo sem travadinhas. */
+export const PLAYBACK_BUFFER_MS = 250;
+
+/** Aumenta o buffer do receiver onde há suporte (jitterBufferTarget; Chrome e Firefox recentes). */
+export function smoothPlayback(receiver: object | undefined): void {
+  if (receiver && "jitterBufferTarget" in receiver) {
+    (receiver as { jitterBufferTarget: number | null }).jitterBufferTarget = PLAYBACK_BUFFER_MS;
+  }
 }
