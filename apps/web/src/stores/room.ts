@@ -3,6 +3,7 @@ import { defineStore } from "pinia";
 import type { AppStatus, Envelope, LobbyInfo, Member, MemberLeft, OwnerChanged, PairingCode, RoomState } from "@telinha/protocol";
 import { ApiError, getLobby, type LobbyPreview } from "../lib/api";
 import { getNickname, setNickname } from "../lib/device";
+import { playCue } from "../lib/sounds";
 import { RoomSocket, type EndReason, type RoomSocketOptions, type SocketStatus } from "../lib/roomSocket";
 import { useMediaStore } from "./media";
 
@@ -83,12 +84,18 @@ export const useRoomStore = defineStore("room", () => {
         phase.value = "in_room";
         break;
       }
-      case "member_joined":
+      case "member_joined": {
+        const m = e.payload as Member;
+        if (m.id !== you.value && !members.value.some((x) => x.id === m.id)) playCue("join");
+        upsert(m);
+        break;
+      }
       case "member_updated":
         upsert(e.payload as Member);
         break;
       case "member_left": {
         const id = (e.payload as MemberLeft).memberId;
+        if (id !== you.value && members.value.some((m) => m.id === id)) playCue("leave");
         members.value = members.value.filter((m) => m.id !== id);
         break;
       }

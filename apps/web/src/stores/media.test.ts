@@ -9,6 +9,8 @@ import { useMediaStore } from "./media";
 import { useToast } from "../lib/toast";
 import { setFrameGrabberFactory, type FrameGrabber } from "../lib/preview";
 import { PreviewMaxBytes } from "@telinha/protocol";
+vi.mock("../lib/sounds", () => ({ playCue: vi.fn() }));
+import { playCue } from "../lib/sounds";
 
 const factory = (o: RoomSocketOptions) =>
   new RoomSocket({ ...o, WebSocketImpl: FakeWebSocket as unknown as typeof WebSocket });
@@ -136,6 +138,29 @@ describe("media store", () => {
     ws().message("error", { code: "media_unavailable", message: "Indisponível.", ref: "s1" });
     expect(media.watching.s1).toBeUndefined();
     expect(useToast().toasts.value.map((t) => t.text)).toContain("Indisponível.");
+  });
+
+  it("toca aviso quando alguém começa ou para de transmitir, e quando o vídeo abre", async () => {
+    const { media } = inRoom([]);
+    vi.mocked(playCue).mockClear();
+    ws().message("stream_started", s1);
+    expect(playCue).toHaveBeenLastCalledWith("streamStart");
+    media.watch("s1");
+    await goLive("s1");
+    expect(playCue).toHaveBeenLastCalledWith("watch");
+    // Um watch_ready repetido não toca de novo.
+    ws().message("watch_ready", { streamId: "s1" });
+    expect(vi.mocked(playCue).mock.calls.filter(([c]) => c === "watch")).toHaveLength(1);
+    ws().message("stream_ended", { streamId: "s1", reason: "stopped" });
+    expect(playCue).toHaveBeenLastCalledWith("streamStop");
+    // A própria transmissão (pelo app, que já toca o aviso): o site não repete.
+    vi.mocked(playCue).mockClear();
+    ws().message("stream_started", { ...s1, id: "mine", memberId: "a" });
+    ws().message("stream_ended", { streamId: "mine", reason: "stopped" });
+    expect(playCue).not.toHaveBeenCalled();
+    // Fim de uma transmissão que não está na lista: sem aviso.
+    ws().message("stream_ended", { streamId: "zz", reason: "stopped" });
+    expect(playCue).not.toHaveBeenCalled();
   });
 
   it("stream_viewers e stream_started atualizam a lista", () => {

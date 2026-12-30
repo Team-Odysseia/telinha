@@ -4,6 +4,7 @@ import { useRouter } from "vue-router";
 import { useRoomStore } from "../stores/room";
 import { getNickname } from "../lib/device";
 import { useToast } from "../lib/toast";
+import { setSoundsOn, soundsOn } from "../lib/sounds";
 import JoinForm from "../components/JoinForm.vue";
 import MemberList from "../components/MemberList.vue";
 import LobbySettingsDialog from "../components/LobbySettingsDialog.vue";
@@ -115,6 +116,15 @@ function submitJoin(v: { nickname: string; password?: string }) {
               {{ media.publishing === "starting" ? "Conectando…" : "Parar transmissão" }}
             </button>
           </template>
+          <button
+            class="rounded-lg bg-panel-2 px-3 py-1.5 text-sm hover:bg-line"
+            :title="soundsOn ? 'Avisos sonoros ligados (clique para silenciar)' : 'Avisos sonoros desligados (clique para ligar)'"
+            :aria-pressed="soundsOn"
+            data-test="sounds-toggle"
+            @click="setSoundsOn(!soundsOn)"
+          >
+            {{ soundsOn ? "🔔" : "🔕" }}
+          </button>
           <button class="rounded-lg bg-panel-2 px-3 py-1.5 text-sm hover:bg-line" @click="copyLink">Copiar link</button>
           <button v-if="store.isOwner" class="rounded-lg bg-panel-2 px-3 py-1.5 text-sm hover:bg-line" @click="settingsOpen = true">
             ⚙ Sala

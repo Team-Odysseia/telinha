@@ -10,6 +10,8 @@ vi.mock("../lib/api", async (orig) => {
   return { ...mod, getLobby: vi.fn() };
 });
 import { getLobby } from "../lib/api";
+vi.mock("../lib/sounds", () => ({ playCue: vi.fn() }));
+import { playCue } from "../lib/sounds";
 
 const factory = (o: RoomSocketOptions) =>
   new RoomSocket({ ...o, WebSocketImpl: FakeWebSocket as unknown as typeof WebSocket });
@@ -55,6 +57,24 @@ describe("room store", () => {
     expect(s.members.find((m) => m.id === "c")?.nickname).toBe("caua");
     last().message("member_left", { memberId: "c", reason: "left" });
     expect(s.members.map((m) => m.id)).toEqual(["a", "b"]);
+  });
+
+  it("toca aviso quando outra pessoa entra ou sai, não na carga da sala nem para você", () => {
+    vi.mocked(playCue).mockClear();
+    inRoom();
+    expect(playCue).not.toHaveBeenCalled();
+    const C = { ...B, id: "c", nickname: "cau", joinedAt: "2026-12-21T10:02:00Z" };
+    last().message("member_joined", C);
+    expect(playCue).toHaveBeenLastCalledWith("join");
+    // Repetido ou atualização: não toca de novo.
+    last().message("member_joined", C);
+    last().message("member_updated", { ...C, nickname: "caua" });
+    expect(playCue).toHaveBeenCalledTimes(1);
+    last().message("member_left", { memberId: "c", reason: "left" });
+    expect(playCue).toHaveBeenLastCalledWith("leave");
+    // Você mesmo (ex.: kick chega como member_left seu) não toca.
+    last().message("member_left", { memberId: "a", reason: "kicked" });
+    expect(playCue).toHaveBeenCalledTimes(2);
   });
 
   it("owner_changed move o dono", () => {

@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { isNewer } from "../lib/version";
+import { setSoundsOn, soundsOn } from "../lib/sounds";
 import type { UiState, UpdateCheck, UpdateProgress } from "../types";
 
 const props = defineProps<{ state: UiState; /** versão já baixada e pronta para instalar */ update: string | null }>();
@@ -88,6 +89,14 @@ onBeforeUnmount(() => unlisten.forEach((u) => u()));
 
     <div class="flex items-center gap-2">
       <span class="shrink-0" data-testid="app-version">App {{ appLabel }}</span>
+      <button
+        class="shrink-0 rounded-md border border-line px-1.5 py-0.5 hover:bg-panel-2"
+        :title="soundsOn ? 'Som ao começar e encerrar a transmissão (clique para silenciar)' : 'Sons desligados (clique para ligar)'"
+        :aria-pressed="soundsOn"
+        @click="setSoundsOn(!soundsOn)"
+      >
+        {{ soundsOn ? "🔔" : "🔕" }}
+      </button>
       <button
         class="shrink-0 rounded-md border px-2 py-0.5 hover:bg-panel-2 hover:text-text disabled:opacity-60"
         :class="newer || state.protocolMismatch ? 'glow border-accent/70 text-accent-2' : 'border-line'"
