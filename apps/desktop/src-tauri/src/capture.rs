@@ -40,6 +40,9 @@ pub struct Shared {
     pub frames: AtomicU64,
     /// A tela ou janela capturada deixou de existir (ex.: o jogo fechou).
     pub source_gone: AtomicBool,
+    /// Id da última captura criada e da que está valendo (só ela mexe em `source_gone`).
+    next_capture: AtomicU64,
+    current_capture: AtomicU64,
 }
 
 impl Shared {
@@ -101,53 +104,96 @@ fn pace(next: &mut Instant, shared: &Shared) {
     }
 }
 
-/// Erros temporários seguidos por mais tempo que isso: a fonte acabou.
-const TEMPORARY_LIMIT: Duration = Duration::from_secs(3);
-/// De quanto em quanto tempo conferir se a janela ainda existe.
-const LIST_EVERY: Duration = Duration::from_secs(1);
+/// De quanto em quanto tempo perguntar ao sistema se a janela ainda existe.
+const CHECK_EVERY: Duration = Duration::from_secs(1);
 
-/// Decide se a fonte capturada acabou, a partir dos resultados da captura e da
-/// lista de janelas.
-#[derive(Debug, Default)]
+/// Decide se a fonte capturada acabou. Janela: só quando o sistema diz, duas vezes
+/// seguidas, que ela não existe mais. Minimizada, em outro Space ou travada ela some
+/// da lista de captura e a captura pode falhar, mas a transmissão continua (congela e
+/// volta). Tela: só erro permanente; erros temporários (tela bloqueada, UAC) passam.
+#[derive(Debug)]
 struct GoneCheck {
+    window: bool,
     permanent: bool,
-    temporary_since: Option<Instant>,
-    /// Vezes seguidas que a janela não apareceu numa lista não vazia.
+    /// Vezes seguidas que o sistema disse que a janela não existe.
     misses: u32,
 }
 
 impl GoneCheck {
-    fn on_ok(&mut self) {
-        self.temporary_since = None;
+    fn new(window: bool) -> Self {
+        Self { window, permanent: false, misses: 0 }
     }
 
-    fn on_err(&mut self, permanent: bool, now: Instant) {
-        if permanent {
-            self.permanent = true;
-        } else {
-            self.temporary_since.get_or_insert(now);
-        }
+    fn on_err(&mut self, permanent: bool) {
+        self.permanent |= permanent;
     }
 
-    /// `Some(found)`: a janela está (ou não) na lista; `None`: lista vazia, sem como saber.
-    fn on_listed(&mut self, found: Option<bool>) {
-        match found {
+    /// Resposta do sistema: `Some(existe)`, ou `None` se não dá para saber.
+    fn on_exists(&mut self, exists: Option<bool>) {
+        match exists {
             Some(true) => self.misses = 0,
             Some(false) => self.misses += 1,
             None => {}
         }
     }
 
-    fn gone(&self, now: Instant) -> bool {
-        self.permanent || self.misses >= 2 || self.temporary_since.is_some_and(|t| now.duration_since(t) >= TEMPORARY_LIMIT)
+    fn gone(&self) -> bool {
+        if self.window { self.misses >= 2 } else { self.permanent }
     }
 }
 
-/// Liga o sinal de fonte perdida, a menos que a captura esteja sendo parada.
-fn report_gone(shared: &Shared, stopping: &AtomicBool) {
-    if !stopping.load(Ordering::SeqCst) {
+/// A janela `id` (o HWND no Windows, o CGWindowID no Mac) ainda existe?
+/// Vale também minimizada ou fora da tela. None: sem como saber neste sistema.
+#[cfg(windows)]
+pub fn window_exists(id: u64) -> Option<bool> {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::IsWindow;
+    Some(unsafe { IsWindow(Some(HWND(id as usize as *mut _))) }.as_bool())
+}
+
+#[cfg(target_os = "macos")]
+pub fn window_exists(id: u64) -> Option<bool> {
+    use std::ffi::c_void;
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        fn CGWindowListCopyWindowInfo(option: u32, relative_to: u32) -> *const c_void;
+    }
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        fn CFArrayGetCount(array: *const c_void) -> isize;
+        fn CFRelease(cf: *const c_void);
+    }
+    const INCLUDING_WINDOW: u32 = 1 << 3; // kCGWindowListOptionIncludingWindow
+    let Ok(id) = u32::try_from(id) else { return Some(false) };
+    // SAFETY: a lista é um CFArray nosso (Copy) e é liberada aqui.
+    unsafe {
+        let list = CGWindowListCopyWindowInfo(INCLUDING_WINDOW, id);
+        if list.is_null() {
+            return None;
+        }
+        let n = CFArrayGetCount(list);
+        CFRelease(list);
+        Some(n > 0)
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+pub fn window_exists(_id: u64) -> Option<bool> {
+    None
+}
+
+/// Liga o sinal de fonte perdida, se a captura `me` é a que está valendo e não está
+/// sendo parada (uma troca de tela já pôs outra no lugar).
+fn report_gone(shared: &Shared, stopping: &AtomicBool, me: u64) {
+    if !stopping.load(Ordering::SeqCst) && shared.current_capture.load(Ordering::SeqCst) == me {
         shared.source_gone.store(true, Ordering::SeqCst);
     }
+}
+
+/// A captura `me` ficou pronta e passa a valer: o sinal começa limpo.
+fn become_current(shared: &Shared, me: u64) {
+    shared.current_capture.store(me, Ordering::SeqCst);
+    shared.source_gone.store(false, Ordering::SeqCst);
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -254,15 +300,15 @@ pub fn start(source_id: &str, video: NativeVideoSource, shared: Arc<Shared>) -> 
     let stop = Arc::new(AtomicBool::new(false));
     let flag = stop.clone();
     let id = source_id.to_string();
-    // Captura nova (inclusive numa troca de tela): começa sem o sinal de fonte perdida.
-    shared.source_gone.store(false, Ordering::SeqCst);
+    let me = shared.next_capture.fetch_add(1, Ordering::SeqCst) + 1;
     let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<()>>();
     let thread = std::thread::Builder::new()
         .name("telinha-capture".into())
         .spawn(move || {
             if (id == "synthetic" || id == "synthetic-gone") && test_sources() {
+                become_current(&shared, me);
                 let _ = ready_tx.send(Ok(()));
-                synthetic(video, flag, &shared, (id == "synthetic-gone").then_some(10));
+                synthetic(video, flag, &shared, me, (id == "synthetic-gone").then_some(10));
                 return;
             }
             let (kind, num) = id.split_once(':').unwrap_or(("", ""));
@@ -287,12 +333,11 @@ pub fn start(source_id: &str, video: NativeVideoSource, shared: Arc<Shared>) -> 
             }
             let sh = shared.clone();
             let mut last_preview = None;
-            let check = Arc::new(Mutex::new(GoneCheck::default()));
+            let check = Arc::new(Mutex::new(GoneCheck::new(kind == "window")));
             let ck = check.clone();
             cap.start_capture(src, move |res| {
-                match &res {
-                    Ok(_) => ck.lock().unwrap().on_ok(),
-                    Err(e) => ck.lock().unwrap().on_err(matches!(e, CaptureError::Permanent), Instant::now()),
+                if let Err(e) = &res {
+                    ck.lock().unwrap().on_err(matches!(e, CaptureError::Permanent));
                 }
                 if let Ok(f) = res {
                     let t0 = Instant::now();
@@ -310,21 +355,23 @@ pub fn start(source_id: &str, video: NativeVideoSource, shared: Arc<Shared>) -> 
                     video.capture_frame(&frame);
                 }
             });
+            become_current(&shared, me);
             let _ = ready_tx.send(Ok(()));
             let mut next = Instant::now();
-            let mut listed_at = Instant::now();
+            let mut checked_at = Instant::now();
+            let window_id: Option<u64> = if kind == "window" { num.parse().ok() } else { None };
             while !flag.load(Ordering::SeqCst) {
                 cap.capture_frame();
                 let now = Instant::now();
-                if kind == "window" && now.duration_since(listed_at) >= LIST_EVERY {
-                    listed_at = now;
-                    let list = cap.get_source_list();
-                    let found = (!list.is_empty()).then(|| list.iter().any(|s| s.id().to_string() == num));
-                    check.lock().unwrap().on_listed(found);
+                if let Some(wid) = window_id
+                    && now.duration_since(checked_at) >= CHECK_EVERY
+                {
+                    checked_at = now;
+                    check.lock().unwrap().on_exists(window_exists(wid));
                 }
-                if check.lock().unwrap().gone(now) {
+                if check.lock().unwrap().gone() {
                     log::warn!("a fonte {id} acabou; parando a captura");
-                    report_gone(&shared, &flag);
+                    report_gone(&shared, &flag, me);
                     break;
                 }
                 pace(&mut next, &shared);
@@ -343,17 +390,17 @@ fn now_us() -> i64 {
 
 /// Padrão animado para testes (TELINHA_TEST_SOURCES=1).
 /// Com `gone_after`, a fonte "some" depois desse número de quadros (janela fechada).
-fn synthetic(video: NativeVideoSource, stop: Arc<AtomicBool>, shared: &Shared, gone_after: Option<u32>) {
+fn synthetic(video: NativeVideoSource, stop: Arc<AtomicBool>, shared: &Shared, me: u64, gone_after: Option<u32>) {
     let (w, h) = (MAX_W as u32, MAX_H as u32);
     let mut t: u32 = 0;
     let mut next = Instant::now();
     let mut last_preview = None;
     while !stop.load(Ordering::SeqCst) {
         if gone_after.is_some_and(|n| t >= n) {
-            let mut check = GoneCheck::default();
-            check.on_err(true, Instant::now());
-            if check.gone(Instant::now()) {
-                report_gone(shared, &stop);
+            let mut check = GoneCheck::new(false);
+            check.on_err(true);
+            if check.gone() {
+                report_gone(shared, &stop, me);
             }
             return;
         }
@@ -467,45 +514,54 @@ mod tests {
     }
 
     #[test]
-    fn fonte_acabou_por_erro_permanente() {
-        let t = Instant::now();
-        let mut g = GoneCheck::default();
-        g.on_ok();
-        assert!(!g.gone(t));
-        g.on_err(false, t);
-        assert!(!g.gone(t));
-        g.on_err(true, t);
-        assert!(g.gone(t));
+    fn tela_so_acaba_com_erro_permanente() {
+        let mut g = GoneCheck::new(false);
+        g.on_err(false);
+        g.on_exists(Some(false)); // telas não consultam o sistema, mas não importa
+        assert!(!g.gone(), "erro temporário (tela bloqueada, UAC) não encerra");
+        g.on_err(true);
+        assert!(g.gone());
     }
 
     #[test]
-    fn fonte_acabou_por_erros_temporarios_seguidos() {
-        let t = Instant::now();
-        let mut g = GoneCheck::default();
-        g.on_err(false, t);
-        g.on_err(false, t + Duration::from_secs(2));
-        assert!(!g.gone(t + Duration::from_secs(2)));
-        // Um quadro bom zera a contagem.
-        g.on_ok();
-        g.on_err(false, t + Duration::from_millis(2500));
-        assert!(!g.gone(t + Duration::from_millis(3500)));
-        assert!(g.gone(t + Duration::from_millis(5600)));
+    fn janela_minimizada_nao_acaba() {
+        let mut g = GoneCheck::new(true);
+        // Minimizada ou em outro Space: a captura pode falhar, até de vez, mas a janela existe.
+        g.on_err(true);
+        g.on_err(false);
+        g.on_exists(Some(true));
+        assert!(!g.gone());
     }
 
     #[test]
-    fn fonte_acabou_quando_some_da_lista_duas_vezes() {
-        let t = Instant::now();
-        let mut g = GoneCheck::default();
-        g.on_listed(Some(false));
-        assert!(!g.gone(t), "uma ausência só pode ser a lista mudando");
-        g.on_listed(Some(true));
-        g.on_listed(Some(false));
-        assert!(!g.gone(t));
-        // Lista vazia: não dá para saber (o macOS às vezes devolve vazio).
-        g.on_listed(None);
-        assert!(!g.gone(t));
-        g.on_listed(Some(false));
-        assert!(g.gone(t));
+    fn janela_acaba_quando_o_sistema_diz_duas_vezes_que_nao_existe() {
+        let mut g = GoneCheck::new(true);
+        g.on_exists(Some(false));
+        assert!(!g.gone(), "uma vez só pode ser corrida na troca de janela");
+        g.on_exists(Some(true));
+        g.on_exists(Some(false));
+        assert!(!g.gone());
+        // Sem como saber (outro sistema): não conta.
+        g.on_exists(None);
+        assert!(!g.gone());
+        g.on_exists(Some(false));
+        assert!(g.gone());
+    }
+
+    #[test]
+    fn consulta_ao_sistema_sobre_a_janela() {
+        // Id que não é janela nenhuma.
+        if cfg!(any(target_os = "macos", windows)) {
+            assert_eq!(window_exists(0x7fff_fff0), Some(false));
+        } else {
+            assert_eq!(window_exists(1), None);
+        }
+        // Uma janela de verdade da lista (se houver uma aberta).
+        let real = list_sources().into_iter().find(|s| s.kind == "window");
+        if let Some(src) = real {
+            let id: u64 = src.id.trim_start_matches("window:").parse().unwrap();
+            assert_eq!(window_exists(id), Some(true), "{}", src.title);
+        }
     }
 
     /// A captura de teste "synthetic-gone" some depois de alguns quadros: o sinal liga.
@@ -540,6 +596,43 @@ mod tests {
         let mut cap = start("synthetic", video, shared.clone()).unwrap();
         assert!(!shared.source_gone.load(Ordering::SeqCst), "a captura nova herdou o sinal");
         cap.stop();
+    }
+
+    fn test_env() -> (tokio::runtime::Runtime, NativeVideoSource, Arc<Shared>) {
+        unsafe { std::env::set_var("TELINHA_TEST_SOURCES", "1") };
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let video = {
+            let _rt = rt.enter();
+            NativeVideoSource::new(libwebrtc::video_source::VideoResolution { width: MAX_W as u32, height: MAX_H as u32 }, true)
+        };
+        (rt, video, Arc::new(Shared::default()))
+    }
+
+    /// Troca que falhou não apaga o aviso da captura que segue valendo.
+    #[test]
+    fn troca_que_falha_nao_apaga_o_sinal() {
+        let (rt, video, shared) = test_env();
+        let _rt = rt.enter();
+        let mut gone = start("synthetic-gone", video.clone(), shared.clone()).unwrap();
+        std::thread::sleep(Duration::from_millis(800));
+        assert!(shared.source_gone.load(Ordering::SeqCst));
+        assert!(start("fonte-que-nao-existe", video, shared.clone()).is_err());
+        assert!(shared.source_gone.load(Ordering::SeqCst), "a troca falhou e apagou o sinal");
+        gone.stop();
+    }
+
+    /// Depois de trocar, a captura antiga (ainda não parada) não manda mais no sinal.
+    #[test]
+    fn captura_antiga_nao_liga_o_sinal_depois_da_troca() {
+        let (rt, video, shared) = test_env();
+        let _rt = rt.enter();
+        let mut old = start("synthetic-gone", video.clone(), shared.clone()).unwrap();
+        std::thread::sleep(Duration::from_millis(60));
+        let mut new = start("synthetic", video, shared.clone()).unwrap();
+        std::thread::sleep(Duration::from_millis(800)); // a antiga "some" nesse meio-tempo
+        assert!(!shared.source_gone.load(Ordering::SeqCst), "a captura antiga encerrou a transmissão nova");
+        old.stop();
+        new.stop();
     }
 
     #[test]

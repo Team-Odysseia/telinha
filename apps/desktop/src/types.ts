@@ -24,7 +24,10 @@ export interface UiState {
   protocolMismatch: boolean;
   /** camada 360p ligada agora */
   lowLayer: boolean;
+  contentMode: ContentMode;
 }
+
+export type ContentMode = "motion" | "text";
 
 export interface AudioApp {
   id: string;

@@ -4,6 +4,7 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import Sparkline from "./Sparkline.vue";
 import type { SparkSeries, StreamStats, UiState } from "../types";
+import ModeToggle from "./ModeToggle.vue";
 
 const props = defineProps<{ state: UiState; sourceTitle: string | null }>();
 defineEmits<{ change: [] }>();
@@ -174,6 +175,7 @@ const stop = () => invoke("stop_stream");
           <span v-if="limitation" class="rounded-md bg-accent-2/15 px-2 py-0.5 text-accent-2">{{ limitation }}</span>
           <span v-if="last" class="ml-auto text-muted tabular-nums">{{ Math.round(last.fps) }} fps</span>
         </p>
+        <ModeToggle class="shrink-0" :mode="state.contentMode" :disabled="state.streaming !== 'live'" />
         <p v-if="details" class="shrink-0 text-xs text-muted tabular-nums" data-testid="stats-details" :title="detailsTitle">
           {{ details }}
         </p>

@@ -3,6 +3,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use libwebrtc::peer_connection_factory::PeerConnectionFactory;
+use libwebrtc::video_source::VideoResolution;
+use libwebrtc::video_source::native::NativeVideoSource;
 use serde::Serialize;
 use serde_json::{Value, json};
 use tauri::{AppHandle, Emitter, Manager};
@@ -11,6 +13,7 @@ use tokio::sync::Notify;
 
 use crate::audio::{self, AudioChoice};
 use crate::client::Link;
+use crate::mode::ContentMode;
 use crate::protocol::{AppLobby, Envelope, LowLayer, PROTOCOL_VERSION, normalize_code};
 use crate::capture;
 use crate::publisher::{self, Publisher};
@@ -19,6 +22,7 @@ use crate::version;
 const STORE: &str = "telinha.json";
 const TOKEN_KEY: &str = "appToken";
 const EXCLUDE_KEY: &str = "audioExclude";
+const MODE_KEY: &str = "contentMode";
 
 #[derive(Debug, Clone, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
@@ -42,6 +46,8 @@ pub struct UiState {
     pub protocol_mismatch: bool,
     /// Camada 360p ligada agora.
     pub low_layer: bool,
+    /// "motion" (filme, jogo) ou "text" (código, slides).
+    pub content_mode: ContentMode,
 }
 
 pub struct Controller {
@@ -108,8 +114,15 @@ impl Controller {
             .and_then(|s| s.get(TOKEN_KEY))
             .and_then(|v| v.as_str().map(str::to_string));
         let app_version = version::display_version(&app.package_info().version.to_string(), cfg!(debug_assertions));
+        let content_mode = app
+            .store(STORE)
+            .ok()
+            .and_then(|s| s.get(MODE_KEY))
+            .and_then(|v| serde_json::from_value::<ContentMode>(v).ok())
+            .unwrap_or_default();
         let state = UiState {
             paired: token.is_some(),
+            content_mode,
             streaming: "idle".into(),
             app_version: app_version.clone(),
             ..Default::default()
@@ -161,6 +174,63 @@ impl Controller {
         if let Ok(store) = self.app.store(STORE) {
             store.set(EXCLUDE_KEY, json!(list));
             let _ = store.save();
+        }
+    }
+
+    /// Guarda o modo de conteúdo e, transmitindo, troca na hora (sem parar). O modo
+    /// só é salvo e mostrado depois que a troca deu certo.
+    pub async fn set_content_mode(self: &Arc<Self>, mode: ContentMode) -> Result<(), String> {
+        let st = self.snapshot();
+        if st.content_mode == mode {
+            return Ok(());
+        }
+        match st.streaming.as_str() {
+            "starting" => return Err("Espere a transmissão começar para trocar o modo.".into()),
+            "live" => self.switch_mode(mode, st.source).await?,
+            _ => {}
+        }
+        if let Ok(store) = self.app.store(STORE) {
+            store.set(MODE_KEY, json!(mode));
+            let _ = store.save();
+        }
+        self.update(|s| s.content_mode = mode);
+        Ok(())
+    }
+
+    /// Troca a fonte de vídeo pela do modo novo e reinicia a captura nela.
+    async fn switch_mode(self: &Arc<Self>, mode: ContentMode, source: Option<String>) -> Result<(), String> {
+        let source_id = source.ok_or("Não há transmissão ao vivo.")?;
+        let my = self.generation.load(Ordering::SeqCst);
+        let shared = {
+            let slot = self.publisher.lock().unwrap();
+            slot.as_ref().ok_or("Não há transmissão ao vivo.")?.video_target().1
+        };
+        // Captura nova numa fonte de vídeo nova (marcada como tela ou não, conforme o modo).
+        let video = NativeVideoSource::new(VideoResolution { width: capture::MAX_W as u32, height: capture::MAX_H as u32 }, mode.params().screencast);
+        let v = video.clone();
+        let new = tauri::async_runtime::spawn_blocking(move || capture::start(&source_id, v, shared))
+            .await
+            .map_err(|e| e.to_string())?
+            .map_err(|e| format!("Não deu para trocar o modo: {e}"))?;
+        let swapped = {
+            let mut slot = self.publisher.lock().unwrap();
+            match slot.as_mut() {
+                Some(p) if self.generation.load(Ordering::SeqCst) == my => match p.set_mode(&self.factory, mode, video) {
+                    Ok(_) => Ok(p.swap_capture(new)),
+                    Err(e) => Err((new, format!("Não deu para trocar o modo: {e}"))),
+                },
+                _ => Err((new, "A transmissão foi encerrada.".into())),
+            }
+        };
+        match swapped {
+            Ok(mut old) => {
+                tauri::async_runtime::spawn_blocking(move || old.stop());
+                Ok(())
+            }
+            Err((mut new, msg)) => {
+                tauri::async_runtime::spawn_blocking(move || new.stop());
+                Err(msg)
+            }
         }
     }
 
@@ -389,7 +459,10 @@ impl Controller {
         let on_source_gone = move || {
             tauri::async_runtime::spawn(async move { me.on_source_gone(my).await });
         };
-        match Publisher::start(&self.app, &self.factory, &link, &source_id, plan, &code, self.live_preview.clone(), on_fail, on_source_gone).await {
+        let mode = self.snapshot().content_mode;
+        match Publisher::start(&self.app, &self.factory, &link, &source_id, plan, &code, mode, self.live_preview.clone(), on_fail, on_source_gone)
+            .await
+        {
             Ok(p) => {
                 let warning = p.audio_warning.clone();
                 let mut slot = self.publisher.lock().unwrap();

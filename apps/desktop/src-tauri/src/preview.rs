@@ -72,6 +72,7 @@ pub fn downscale(w: usize, h: usize, tw: usize, px: impl Fn(usize, usize) -> [u8
 }
 
 /// Reduz um quadro BGRA (o "ARGB" do libyuv/DesktopFrame, com `stride` bytes por linha).
+#[cfg(test)]
 pub fn downscale_bgra(data: &[u8], stride: usize, w: usize, h: usize, tw: usize) -> PreviewFrame {
     if data.len() < stride * h.saturating_sub(1) + w * 4 {
         return PreviewFrame { width: 0, height: 0, rgb: Vec::new() };
@@ -83,6 +84,7 @@ pub fn downscale_bgra(data: &[u8], stride: usize, w: usize, h: usize, tw: usize)
 }
 
 /// Reduz um quadro I420 (planos Y, U e V com seus strides), convertendo para RGB (BT.601).
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub fn downscale_i420(y: &[u8], sy: usize, u: &[u8], su: usize, v: &[u8], sv: usize, w: usize, h: usize, tw: usize) -> PreviewFrame {
     downscale(w, h, tw, |x, row| {
