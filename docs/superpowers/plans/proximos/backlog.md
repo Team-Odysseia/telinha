@@ -37,6 +37,18 @@ Nenhuma bloqueia o uso. Entram quando tocar no código vizinho ou numa rodada de
 ## Teste instável
 - `salas.spec.ts › cria sala e outra pessoa entra pelo link` falhou 1 vez no Firefox sob a carga do E2E de mídia (rodada seguinte 28/28).
 
+## Ideias registradas (2026-12-29)
+- **Sessão sincronizada** para serviços com DRM (Netflix, Crunchyroll, Prime): cada pessoa assiste na própria
+  conta e o Telinha sincroniza play/pause/posição (extensão de navegador por serviço). Capturar a tela desses
+  serviços não é possível: o DRM bloqueia de propósito e não vamos contornar.
+- **Embed por sala**: o card do link mostra o nome da sala (exige uma Function na Cloudflare Pages; hoje o
+  card é o mesmo para todo link).
+- **Troca de modo ao vivo e ligação "janela fechada" sem teste automático** (precisam de PeerConnection real);
+  cobertos pelo roteiro de `docs/testar.md` §7.
+
+- **H.264 por hardware no Mac**: testado em 2026-12-29 (VideoToolbox, Intel) e descartado — congelava a cada
+  poucos segundos (1–5 fps, sem perda de pacotes) com simulcast; VP8 por software ficou estável (encode ~4,5 ms).
+
 ## Fora por enquanto (revisão de 2026-12-28)
 - **Linux** (X11 + PulseAudio e Wayland): abordagem registrada no histórico do git (`proximos/04-linux.md`, removido
   no commit da revisão). Áudio: `libpulse-binding` por `sink-input`; vídeo: `DesktopCapturer` no X11.
