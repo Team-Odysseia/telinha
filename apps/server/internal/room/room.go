@@ -24,6 +24,9 @@ type member struct {
 	suspect  bool
 	conn     Conn
 	session  *Session
+	// away: a conexão caiu sem sair de propósito; awayTimer tira da sala ao fim da tolerância.
+	away      bool
+	awayTimer clockwork.Timer
 }
 
 // Room é uma sala aberta em memória.
@@ -67,9 +70,16 @@ type Session struct {
 // MemberID devolve o ID (UUID do dispositivo) do membro.
 func (s *Session) MemberID() string { return s.id.String() }
 
-// Leave tira o membro da sala. Pode ser chamado mais de uma vez.
+// Leave tira o membro da sala (saída de propósito). Pode ser chamado mais de uma vez.
 func (s *Session) Leave() {
 	s.room.leave(s)
+}
+
+// Disconnect: a conexão caiu sem o membro sair de propósito (refresh, rede).
+// Com tolerância, ele fica na sala por Options.MemberGrace esperando voltar;
+// o que dependia da página (transmissão do navegador, assinaturas) acaba já.
+func (s *Session) Disconnect() {
+	s.room.disconnect(s)
 }
 
 func (r *Room) isOwner(id uuid.UUID) bool {
@@ -201,13 +211,17 @@ func (r *Room) enter(p JoinParams, flagged bool) (*Session, *protocol.Error) {
 	m := &member{id: p.DeviceID, nickname: nick, joinedAt: r.mgr.clock.Now(), seq: r.joinSeq, ip: p.IP, suspect: flagged, conn: p.Conn, session: s}
 	if existing != nil {
 		m.joinedAt, m.seq = existing.joinedAt, existing.seq
-		if st := r.byOwner[existing.id]; st != nil {
+		// A transmissão do app não depende da aba; a do navegador morre com ela.
+		if st := r.byOwner[existing.id]; st != nil && st.pub == nil {
 			r.endStreamLocked(st, protocol.ReasonReplaced)
 		}
 		r.removeWatchesOfLocked(existing.id)
-		existing.session.left = true
-		existing.conn.Send(protocol.Make(protocol.TypeRemoved, protocol.Removed{Reason: protocol.ReasonReplaced}))
-		existing.conn.Close(protocol.ReasonReplaced)
+		stopAway(existing)
+		if !existing.away {
+			existing.session.left = true
+			existing.conn.Send(protocol.Make(protocol.TypeRemoved, protocol.Removed{Reason: protocol.ReasonReplaced}))
+			existing.conn.Close(protocol.ReasonReplaced)
+		}
 	}
 	r.members[m.id] = m
 	r.stopGraceLocked()
@@ -244,8 +258,45 @@ func (r *Room) leave(s *Session) {
 	r.removeLocked(m, protocol.ReasonLeft)
 }
 
+func (r *Room) disconnect(s *Session) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	grace := r.mgr.opts.MemberGrace
+	m := r.members[s.id]
+	if s.left || m == nil || m.session != s || grace <= 0 {
+		r.mu.Unlock()
+		r.leave(s)
+		r.mu.Lock()
+		return
+	}
+	s.left = true
+	m.away = true
+	if st := r.byOwner[m.id]; st != nil && st.pub == nil {
+		r.endStreamLocked(st, protocol.ReasonLeft)
+	}
+	r.removeWatchesOfLocked(m.id)
+	m.awayTimer = r.mgr.clock.AfterFunc(grace, func() { r.awayExpired(m) })
+}
+
+// awayExpired: acabou a tolerância e o membro não voltou.
+func (r *Room) awayExpired(m *member) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if cur := r.members[m.id]; cur == m && m.away && !r.dead {
+		r.removeLocked(m, protocol.ReasonLeft)
+	}
+}
+
+func stopAway(m *member) {
+	if m.awayTimer != nil {
+		m.awayTimer.Stop()
+		m.awayTimer = nil
+	}
+}
+
 // removeLocked tira m da sala, avisa os outros e cuida de dono e tolerância.
 func (r *Room) removeLocked(m *member, reason string) {
+	stopAway(m)
 	if st := r.byOwner[m.id]; st != nil {
 		r.endStreamLocked(st, reason)
 	}

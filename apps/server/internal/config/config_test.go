@@ -29,6 +29,9 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.LobbyEmptyGrace != 60*time.Second {
 		t.Errorf("LobbyEmptyGrace = %v, want 60s", cfg.LobbyEmptyGrace)
 	}
+	if cfg.MemberGrace != 15*time.Second {
+		t.Errorf("MemberGrace = %v, want 15s", cfg.MemberGrace)
+	}
 }
 
 func TestLoadRequiresDatabaseURL(t *testing.T) {

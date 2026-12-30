@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
-	"sync"
 	"time"
 
 	"github.com/coder/websocket"
@@ -103,9 +102,16 @@ func Handler(mgr *room.Manager, ids *identity.Store, cfg config.Config, opts Opt
 			fail(perr.Code, perr.Message)
 			return
 		}
-		var leaveOnce sync.Once
-		leave := func() { leaveOnce.Do(sess.Leave) }
-		defer leave()
+		// Saída de propósito (o site fecha com 1000) tira da sala na hora; qualquer
+		// outra queda (refresh, aba fechada, rede) deixa o membro na tolerância.
+		purposeful := false
+		defer func() {
+			if purposeful {
+				sess.Leave()
+			} else {
+				sess.Disconnect()
+			}
+		}()
 
 		if opts.PingInterval > 0 {
 			pingCtx, stopPing := context.WithCancel(ctx)
@@ -129,6 +135,7 @@ func Handler(mgr *room.Manager, ids *identity.Store, cfg config.Config, opts Opt
 		for {
 			var env protocol.Envelope
 			if err := wsjson.Read(ctx, c, &env); err != nil {
+				purposeful = websocket.CloseStatus(err) == websocket.StatusNormalClosure
 				return
 			}
 			if !limiter.Allow() {

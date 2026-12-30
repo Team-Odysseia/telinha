@@ -57,7 +57,11 @@ type AppLink interface {
 
 // Options ajusta o comportamento das salas.
 type Options struct {
-	EmptyGrace         time.Duration
+	EmptyGrace time.Duration
+	// MemberGrace: quem cai sem sair de propósito (refresh, rede) continua na
+	// sala por esse tempo; voltando, nada muda e a transmissão do app segue.
+	// Zero: sai na hora.
+	MemberGrace        time.Duration
 	PasswordAttempts   int // por (IP, dispositivo)
 	IPPasswordAttempts int // por IP, para quem troca de token a cada tentativa
 	PasswordWindow     time.Duration
