@@ -34,6 +34,14 @@ var ownerOnly = map[string]bool{
 // Handle trata uma mensagem do cliente já dentro da sala.
 func (s *Session) Handle(ctx context.Context, env protocol.Envelope) *protocol.Error {
 	r := s.room
+	// A conexão já caiu (o que sobrou na fila de mídia): a página não age mais.
+	// Na tolerância de reconexão só o app pareado segue agindo (AppMedia).
+	r.mu.Lock()
+	left := s.left
+	r.mu.Unlock()
+	if left {
+		return nil
+	}
 	if mediaTypes[env.Type] || env.Type == protocol.TypeStreamPreviewSend {
 		return s.handleMedia(ctx, env)
 	}

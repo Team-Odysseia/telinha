@@ -24,7 +24,10 @@ export interface UiState {
   protocolMismatch: boolean;
   /** camada 360p ligada agora */
   lowLayer: boolean;
+  contentMode: ContentMode;
 }
+
+export type ContentMode = "motion" | "text";
 
 export interface AudioApp {
   id: string;
@@ -46,6 +49,12 @@ export interface StreamStats {
   fps: number;
   droppedFps: number;
   limitation: "none" | "cpu" | "bandwidth" | "other";
+  codec: string;
+  encoder: string;
+  width: number;
+  height: number;
+  encodeMs: number;
+  captureMs: number;
 }
 
 export interface UpdateCheck {

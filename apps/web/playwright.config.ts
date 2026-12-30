@@ -37,6 +37,8 @@ export default defineConfig({
         DATABASE_URL: "postgres://telinha:telinha@localhost:5432/telinha?sslmode=disable",
         ALLOWED_ORIGINS: webUrl,
         LOBBY_EMPTY_GRACE: "2s",
+        // Tolerância de reconexão curta: fechar a página tira da sala em ~2 s.
+        MEMBER_GRACE: "2s",
         LOBBY_CREATE_LIMIT: "1000",
         DEV_BROWSER_PUBLISH: "true",
         ADMIN_SECRET: "segredo-e2e",

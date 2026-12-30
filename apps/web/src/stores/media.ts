@@ -16,7 +16,8 @@ import type {
   Error as ProtoError,
 } from "@telinha/protocol";
 import { chooseLayer, QualityMonitor, type Layer } from "../lib/layer";
-import { createPeerConnection, SIMULCAST_ENCODINGS, waitConnected, waitIce, opusStereo } from "../lib/rtc";
+import { playCue } from "../lib/sounds";
+import { createPeerConnection, SIMULCAST_ENCODINGS, smoothPlayback, waitConnected, waitIce, opusStereo } from "../lib/rtc";
 import { useToast } from "../lib/toast";
 import { createFrameGrabber, grabPreview, isPreviewImage, PREVIEW_EVERY_MS, PREVIEW_INTERVAL_MS, type FrameGrabber } from "../lib/preview";
 import { useRoomStore } from "./room";
@@ -180,7 +181,10 @@ export const useMediaStore = defineStore("media", () => {
     });
     const media = typeof MediaStream === "undefined" ? null : new MediaStream();
     if (media) w.stream = markRaw(media);
-    pc.ontrack = (ev) => media?.addTrack(ev.track);
+    pc.ontrack = (ev) => {
+      smoothPlayback(ev.receiver);
+      media?.addTrack(ev.track);
+    };
     try {
       await pc.setRemoteDescription({ type: "offer", sdp: o.offer });
       const answer = await pc.createAnswer();
@@ -202,6 +206,7 @@ export const useMediaStore = defineStore("media", () => {
   function onWatchReady(id: string) {
     const w = watching.value[id];
     if (!w) return;
+    if (w.phase !== "live") playCue("watch");
     w.phase = "live";
     recomputeLayers();
     const pc = pcs.get(id);
@@ -357,8 +362,9 @@ export const useMediaStore = defineStore("media", () => {
     switch (e.type) {
       case "room_state": {
         const st = e.payload as RoomState;
-        // Numa reconexão o servidor já encerrou nossas assinaturas e a nossa
-        // transmissão (saímos da sala): refaz as assinaturas que ainda existem.
+        // Numa reconexão o servidor já encerrou nossas assinaturas e a transmissão
+        // feita pelo navegador (morrem com a conexão; a do app continua e vem na
+        // lista): refaz as assinaturas que ainda existem.
         const rewatch = Object.keys(watching.value);
         dropAllWatches();
         if (publishing.value !== "idle") {
@@ -381,6 +387,8 @@ export const useMediaStore = defineStore("media", () => {
       }
       case "stream_started": {
         const st = e.payload as StreamInfo;
+        // A própria transmissão não toca aqui: o app já avisa (sem eco na mesma máquina).
+        if (!streams.value[st.id] && st.memberId !== useRoomStore().you) playCue("streamStart");
         streams.value[st.id] = st;
         if (st.memberId === useRoomStore().you) myStreamId = st.id;
         break;
@@ -394,6 +402,8 @@ export const useMediaStore = defineStore("media", () => {
       case "stream_ended": {
         const se = e.payload as StreamEnded;
         const mine = se.streamId === myStreamId || (publishing.value !== "idle" && !streams.value[se.streamId]);
+        const ended = streams.value[se.streamId];
+        if (ended && ended.memberId !== useRoomStore().you) playCue("streamStop");
         delete streams.value[se.streamId];
         delete previews.value[se.streamId];
         if (watching.value[se.streamId]) {

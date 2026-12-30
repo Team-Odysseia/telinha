@@ -99,6 +99,7 @@ func run() error {
 	defer hub.Close()
 	mgr := room.NewManager(lobbies, clock, room.Options{
 		EmptyGrace:         cfg.LobbyEmptyGrace,
+		MemberGrace:        cfg.MemberGrace,
 		PasswordAttempts:   5,
 		IPPasswordAttempts: 20,
 		PasswordWindow:     5 * time.Minute,

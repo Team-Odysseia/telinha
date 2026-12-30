@@ -129,9 +129,12 @@ var mediaTypes = map[string]bool{
 func IsMediaType(typ string) bool { return mediaTypes[typ] }
 
 // activeLocked diz se a sessão ainda é a presença atual do membro.
+// activeLocked devolve o membro da sessão, se ela ainda vale. Na tolerância de
+// reconexão (away) a sessão caída continua valendo: é por ela que o app pareado
+// segue mandando na transmissão (parar, prévia, 360p) até o navegador voltar.
 func (r *Room) activeLocked(s *Session) *member {
 	m := r.members[s.id]
-	if s.left || m == nil || m.session != s {
+	if m == nil || m.session != s || (s.left && !m.away) {
 		return nil
 	}
 	return m

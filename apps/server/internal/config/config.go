@@ -17,6 +17,8 @@ type Config struct {
 	DefaultMaxMembers int           `env:"DEFAULT_MAX_MEMBERS" envDefault:"15"`
 	LobbyCreateLimit  int           `env:"LOBBY_CREATE_LIMIT" envDefault:"5"` // salas por minuto por IP
 	LobbyEmptyGrace   time.Duration `env:"LOBBY_EMPTY_GRACE" envDefault:"60s"`
+	// Quem cai sem sair de propósito (refresh, rede) fica na sala esse tempo.
+	MemberGrace time.Duration `env:"MEMBER_GRACE" envDefault:"15s"`
 
 	CloudflareAppID        string `env:"CLOUDFLARE_REALTIME_APP_ID"`
 	CloudflareAppToken     string `env:"CLOUDFLARE_REALTIME_APP_TOKEN"`

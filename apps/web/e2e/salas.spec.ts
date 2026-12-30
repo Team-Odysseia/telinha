@@ -72,8 +72,10 @@ test("link de sala morta", async ({ browser }) => {
   const a = await person(browser);
   const b = await person(browser);
   const url = await createRoom(a.page, "Efêmera", "ana");
+  // goto recarrega a página (como fechar a aba): a sala morre depois da tolerância
+  // do membro (MEMBER_GRACE 2 s) mais a da sala vazia (LOBBY_EMPTY_GRACE 2 s).
   await a.page.goto("/");
-  await a.page.waitForTimeout(3000);
+  await a.page.waitForTimeout(5000);
 
   await b.page.goto(url);
   await expect(b.page.getByText("Essa sala não existe mais")).toBeVisible();

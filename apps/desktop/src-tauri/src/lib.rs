@@ -2,6 +2,7 @@ mod audio;
 mod capture;
 mod client;
 mod controller;
+mod mode;
 mod preview;
 mod protocol;
 mod publisher;
@@ -70,6 +71,12 @@ fn get_audio_exclude(ctrl: Ctrl<'_>) -> Vec<String> {
 #[tauri::command]
 fn set_audio_exclude(list: Vec<String>, ctrl: Ctrl<'_>) {
     ctrl.set_audio_exclude(list)
+}
+
+/// Modo de conteúdo ("motion" ou "text"); transmitindo, troca na hora.
+#[tauri::command]
+async fn set_content_mode(mode: mode::ContentMode, ctrl: Ctrl<'_>) -> Result<(), String> {
+    ctrl.inner().set_content_mode(mode).await
 }
 
 #[tauri::command]
@@ -271,7 +278,7 @@ pub fn run() {
                 api.prevent_close();
             }
         })
-        .invoke_handler(tauri::generate_handler![get_state, pair, confirm_pair, pending_pair, pending_update, install_update, check_update, unpair, list_sources, start_stream, switch_source, stop_stream, list_audio_apps, get_audio_exclude, set_audio_exclude, preview_subscribe, preview_unsubscribe])
+        .invoke_handler(tauri::generate_handler![get_state, pair, confirm_pair, pending_pair, pending_update, install_update, check_update, unpair, list_sources, start_stream, switch_source, set_content_mode, stop_stream, list_audio_apps, get_audio_exclude, set_audio_exclude, preview_subscribe, preview_unsubscribe])
         .build(tauri::generate_context!())
         .expect("erro ao iniciar o Telinha");
     app.run(|app, ev| {

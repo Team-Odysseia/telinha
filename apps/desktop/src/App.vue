@@ -6,6 +6,8 @@ import PairView from "./components/PairView.vue";
 import LobbyCard from "./components/LobbyCard.vue";
 import SourcePicker from "./components/SourcePicker.vue";
 import AudioPicker from "./components/AudioPicker.vue";
+import ModeToggle from "./components/ModeToggle.vue";
+import { cueFor, playCue } from "./lib/sounds";
 import LiveCard from "./components/LiveCard.vue";
 import AppFooter from "./components/AppFooter.vue";
 import type { AudioMode, Source, UiState } from "./types";
@@ -98,11 +100,13 @@ async function applyChange() {
   }
 }
 
-// Fim da transmissão fecha a troca.
+// Fim da transmissão fecha a troca; começo e fim tocam um aviso.
 watch(
   () => state.value?.streaming,
-  (s) => {
+  (s, prev) => {
     if (s !== "live") changing.value = false;
+    const cue = cueFor(prev, s);
+    if (cue) playCue(cue);
   },
 );
 
@@ -203,6 +207,7 @@ onBeforeUnmount(() => unlisten.forEach((u) => u()));
               <span class="text-muted">Áudio</span> {{ audioSummary }}
               <span class="text-xs text-muted">· Vídeo em até 720p30</span>
             </p>
+            <ModeToggle v-if="!changing" class="mt-1" :mode="state.contentMode" />
           </div>
           <template v-if="changing">
             <p v-if="switchError" class="max-w-64 shrink text-xs text-danger" :title="switchError">{{ switchError }}</p>

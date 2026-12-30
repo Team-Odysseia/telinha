@@ -62,7 +62,7 @@ O áudio usa os *process taps* do Core Audio, que só dá para testar com gente 
 ## 6. Rodada de 2026-12-29 (prévia, 360p sob demanda, versões, exe portátil)
 
 1. **Prévia**: com alguém transmitindo pelo app, quem está na sala vê a foto borrada (a primeira sai
-   logo, depois atualiza a cada 60 s) e clica para assistir; quem transmite vê a foto nítida no site e, no app, a prévia em tempo real (~30 fps; ao minimizar a janela ela pausa).
+   logo, depois atualiza a cada 60 s) e clica para assistir; quem transmite vê a foto nítida no site e, no app, a prévia em tempo real (~15 fps; ao minimizar a janela ela pausa).
 2. **360p sob demanda**: no app, durante a transmissão, o gráfico de bitrate só mostra a linha do 360p
    e o selo "360p ligado" quando um espectador marca "Forçar 360p" (ou a conexão dele piora). Desmarcando,
    o 360p desliga uns 15 s depois. Ficar de olho: o 360p tem que chegar ao espectador (o vídeo fica menor).
@@ -77,6 +77,28 @@ O áudio usa os *process taps* do Core Audio, que só dá para testar com gente 
    troca o exe e reabre na versão nova. Quem tem a 0.1.1 instalada recebe a atualização sozinho.
 7. **Site novo**: com uma aba aberta, faça um deploy do site; em até 5 min (ou ao voltar para a aba)
    aparece o aviso "Há uma versão nova do Telinha" com o botão Atualizar.
+
+## 7. Rodada de 2026-12-29 à noite (qualidade, janela fechada, sons, refresh, embed)
+
+1. **Movimento**: transmita uma tela com um trailer de ação em tela cheia, com alguém assistindo no Chrome.
+   A linha de detalhes do app mostra o codec (`VP8 (libvpx)`), o tamanho, o encode e a captura por quadro.
+   Esperado: ~30 fps estáveis, "Limitado…" raro, captura em poucos ms. No começo a resolução pode subir aos
+   poucos (640 → 1280 em 10–25 s) enquanto a banda é medida: no Movimento o FPS vem primeiro. No log
+   (`~/Library/Logs/app.telinha.desktop/telinha.log`) sai uma linha `vídeo: …` a cada 10 s.
+2. **Bitrate variável**: pause o vídeo; o gráfico de bitrate cai para poucas centenas de kbps e volta a subir
+   (até ~3,5 Mbps) na ação.
+3. **Texto**: troque para "Texto" no meio da transmissão (sem parar): quem assiste continua vendo e o texto
+   (código, slides) fica mais nítido; o FPS pode cair em cena agitada, é o esperado.
+4. **Janela fechada**: transmita uma janela (Bloco de Notas, TextEdit, um jogo) e feche-a. Em 1 a 3 s o app
+   encerra com "A janela que você transmitia foi fechada", o áudio para e a sala vê a transmissão acabar.
+   Trocar de janela no meio da transmissão não pode encerrar nada. **Minimizar a janela, dar alt-tab num jogo
+   em tela cheia ou trocar de Space no Mac também não**: o vídeo congela e volta quando a janela volta.
+5. **Sons**: duas abas na mesma sala. Entrar e sair, começar e parar de transmitir e abrir a transmissão tocam
+   um aviso curto cada (🔔 no cabeçalho silencia). No app, começar e encerrar tocam (🔔 no rodapé).
+6. **Refresh**: com o app transmitindo, dê F5 na aba de quem transmite. A transmissão continua, os outros não
+   veem "saiu/entrou" e a aba volta já com "Parar transmissão". Fechar a aba de vez: em ~15 s a pessoa sai e a
+   transmissão acaba. "Sair da sala" pelo site continua imediato.
+7. **Embed**: cole um link de convite no Discord: aparece o card com a imagem do Telinha.
 
 ## Limitações desta versão
 

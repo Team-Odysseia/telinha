@@ -36,7 +36,12 @@ Três peças:
    BUDGET_LOCK_GB=900
    BUDGET_WARN_PERCENT=75
    DEV_BROWSER_PUBLISH=false
+   MEMBER_GRACE=15s            # refresh/queda: tempo que o membro (e a transmissão do app) espera voltar
    ```
+
+   Consumo: o 720p vai a até 3,5 Mbps no modo "Movimento" (era 2 Mbps), ou ~1,6 GB por espectador-hora no
+   pior caso; com a tela parada cai bastante. Com `BUDGET_FREE_GB=1000` isso dá ~600 espectador-horas de ação
+   por mês antes da trava (eram ~1100 com 2 Mbps).
 
    O Railway define `PORT` sozinho.
 4. Em **Settings → Networking → Custom Domain**, adicione `api.telinha.odysseia.dev`.

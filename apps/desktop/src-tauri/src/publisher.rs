@@ -27,6 +27,7 @@ use tokio::task::JoinHandle;
 use crate::audio::{self, AudioCapture, Plan};
 use crate::capture::{self, Capture, MAX_H, MAX_W};
 use crate::client::Link;
+use crate::mode::ContentMode;
 use crate::preview::{self, PreviewFrame};
 use crate::protocol::{self, Envelope};
 use crate::stats;
@@ -34,11 +35,13 @@ use crate::stats;
 /// Intervalo mínimo entre as fotos enviadas à sala (o servidor ignora < 2 s).
 const ROOM_PREVIEW_EVERY: Duration = Duration::from_millis(59_900);
 
-fn encoding(rid: &str, bitrate: u64, scale: f64, active: bool) -> RtpEncodingParameters {
+pub(crate) fn encoding(rid: &str, bitrate: u64, scale: f64, active: bool) -> RtpEncodingParameters {
     RtpEncodingParameters {
         active,
         max_bitrate: Some(bitrate),
         max_framerate: Some(30.0),
+        // Só a prioridade padrão (Low) é aceita no simulcast deste libwebrtc: outra
+        // dá "unimplemented parameter" no add_transceiver.
         priority: Priority::Low,
         rid: rid.to_string(),
         scale_resolution_down_by: Some(scale),
@@ -118,7 +121,8 @@ pub struct Publisher {
 impl Publisher {
     /// Captura a fonte, negocia com o backend e espera conectar.
     /// `lobby_code`: sala em que transmitir. `on_fail` é chamado se a conexão
-    /// de vídeo cair depois de conectada.
+    /// de vídeo cair depois de conectada; `on_source_gone`, se a tela ou janela
+    /// capturada deixar de existir (ex.: o jogo fechou).
     pub async fn start(
         app: &AppHandle,
         factory: &PeerConnectionFactory,
@@ -126,8 +130,10 @@ impl Publisher {
         source_id: &str,
         audio_plan: Plan,
         lobby_code: &str,
+        mode: ContentMode,
         live_sink: Arc<preview::LiveSink>,
         on_fail: impl FnOnce() + Send + 'static,
+        on_source_gone: impl FnOnce() + Send + 'static,
     ) -> Result<Self> {
         let ice = link.request(Envelope::new("ice_request", json!({})), "ice_servers").await?;
         let ice: protocol::IceServers = serde_json::from_value(ice).context("ice_servers inválido")?;
@@ -139,7 +145,8 @@ impl Publisher {
             .collect();
         let pc = factory.create_peer_connection(cfg)?;
 
-        let video = NativeVideoSource::new(VideoResolution { width: MAX_W as u32, height: MAX_H as u32 }, true);
+        let m = mode.params();
+        let video = NativeVideoSource::new(VideoResolution { width: MAX_W as u32, height: MAX_H as u32 }, m.screencast);
         let track = factory.create_video_track("telinha-video", video.clone());
         let tr = pc.add_transceiver(
             MediaStreamTrack::Video(track),
@@ -148,7 +155,7 @@ impl Publisher {
                 stream_ids: vec!["telinha".into()],
                 // As duas entram ativas na oferta; o 360p é desligado logo depois
                 // da resposta (ver abaixo) e só volta quando o servidor pedir.
-                send_encodings: vec![encoding("a", 2_000_000, 1.0, true), encoding("b", 600_000, 2.0, true)],
+                send_encodings: vec![encoding("a", m.high_bps, 1.0, true), encoding("b", m.low_bps, 2.0, true)],
             },
         )?;
         let (state_tx, mut state_rx) = tokio::sync::mpsc::unbounded_channel();
@@ -206,8 +213,19 @@ impl Publisher {
         // 360p sob demanda: desliga já. Não sai inativo na oferta porque aí o
         // a=simulcast o marca como pausado (~b), e ligar depois sem renegociar
         // poderia não ser encaminhado pela Cloudflare.
+        // Junto vai a preferência do modo (segurar FPS ou nitidez); se o sender
+        // recusar, tenta de novo só desligando o 360p.
         let mut params = video_sender.parameters();
-        let low_on = !(set_active(&mut params, "b", false) && video_sender.set_parameters(params).is_ok());
+        mode.apply(&mut params);
+        let mut found = set_active(&mut params, "b", false);
+        let mut applied = video_sender.set_parameters(params).is_ok();
+        if !applied {
+            log::warn!("o sender recusou os parâmetros do modo {mode:?}; seguindo sem eles");
+            let mut params = video_sender.parameters();
+            found = set_active(&mut params, "b", false);
+            applied = video_sender.set_parameters(params).is_ok();
+        }
+        let low_on = !(found && applied);
         if low_on {
             log::warn!("não deu para desligar a camada 360p; ela segue ligada");
         }
@@ -242,7 +260,7 @@ impl Publisher {
         });
         let low = Arc::new(AtomicBool::new(low_on));
         let live_preview = spawn_live_preview(shared.clone(), live_sink);
-        let monitor = spawn_monitor(app.clone(), link.clone(), pc.clone(), shared.clone(), low.clone());
+        let monitor = spawn_monitor(app.clone(), link.clone(), pc.clone(), shared.clone(), low.clone(), Box::new(on_source_gone));
         Ok(Self {
             pc,
             capture,
@@ -256,6 +274,20 @@ impl Publisher {
             live_preview,
             audio_warning,
         })
+    }
+
+    /// Troca o modo no meio da transmissão, sem renegociar: a faixa nova (com a fonte
+    /// marcada como tela ou não) entra no lugar da antiga no mesmo sender. A captura
+    /// já deve estar alimentando `video`; a fonte antiga é devolvida.
+    pub fn set_mode(&mut self, factory: &PeerConnectionFactory, mode: ContentMode, video: NativeVideoSource) -> Result<NativeVideoSource> {
+        let track = factory.create_video_track("telinha-video", video.clone());
+        self.video_sender.set_track(Some(MediaStreamTrack::Video(track))).map_err(|e| anyhow!("{e:?}"))?;
+        let mut p = self.video_sender.parameters();
+        mode.apply(&mut p);
+        if let Err(e) = self.video_sender.set_parameters(p) {
+            log::warn!("o sender recusou os parâmetros do modo {mode:?}: {e:?}");
+        }
+        Ok(std::mem::replace(&mut self.video, video))
     }
 
     /// O que uma captura nova precisa para alimentar esta transmissão.
@@ -321,21 +353,42 @@ pub async fn start_audio(plan: Plan, source: NativeAudioSource) -> (Option<Audio
     }
 }
 
-/// A cada 1 s: números (evento `stats`); a foto pequena para a sala
+/// A cada 1 s: confere se a fonte acabou; números (evento `stats`); a foto pequena para a sala
 /// (stream_preview_send): a primeira logo, depois a cada ~60 s.
-fn spawn_monitor(app: AppHandle, link: Arc<Link>, pc: PeerConnection, shared: Arc<capture::Shared>, low: Arc<AtomicBool>) -> JoinHandle<()> {
+fn spawn_monitor(
+    app: AppHandle,
+    link: Arc<Link>,
+    pc: PeerConnection,
+    shared: Arc<capture::Shared>,
+    low: Arc<AtomicBool>,
+    on_source_gone: Box<dyn FnOnce() + Send>,
+) -> JoinHandle<()> {
     tokio::spawn(async move {
         let t0 = Instant::now();
         let mut tick = tokio::time::interval(Duration::from_secs(1));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut prev: Option<stats::Sample> = None;
+        let mut ticks: u64 = 0;
         let mut room_sent: Option<(Arc<PreviewFrame>, Instant)> = None;
         loop {
             tick.tick().await;
+            // A fonte acabou (a troca de tela limpa o sinal): encerra a transmissão.
+            if shared.source_gone.load(Ordering::SeqCst) {
+                on_source_gone();
+                return;
+            }
             if let Ok(list) = pc.get_stats().await {
-                let cur = stats::sample(&list, t0.elapsed().as_secs_f64(), shared.late_frames.load(Ordering::Relaxed));
+                let cur = stats::sample(&list, t0.elapsed().as_secs_f64(), shared.counters());
                 if let Some(p) = &prev {
-                    let _ = app.emit("stats", stats::rates(p, &cur, low.load(Ordering::SeqCst)));
+                    let r = stats::rates(p, &cur, low.load(Ordering::SeqCst));
+                    ticks += 1;
+                    if ticks % 10 == 0 {
+                        log::info!(
+                            "vídeo: {} ({}) {}x{} {:.0} fps, {:.0} kbps, perdidos {:.1}/s, encode {:.1} ms, captura {:.1} ms, limite {}",
+                            r.codec, r.encoder, r.width, r.height, r.fps, r.high_kbps, r.dropped_fps, r.encode_ms, r.capture_ms, r.limitation
+                        );
+                    }
+                    let _ = app.emit("stats", r);
                 }
                 prev = Some(cur);
             }
@@ -362,8 +415,8 @@ fn spawn_monitor(app: AppHandle, link: Arc<Link>, pc: PeerConnection, shared: Ar
     })
 }
 
-/// Intervalo mínimo entre os quadros da prévia ao vivo (~30 fps).
-const LIVE_FRAME: Duration = Duration::from_millis(33);
+/// Intervalo mínimo entre os quadros da prévia ao vivo (~15 fps; é só a janela do app).
+const LIVE_FRAME: Duration = Duration::from_millis(66);
 
 /// Prévia em tempo real para a janela do app: enquanto houver um canal
 /// (`LiveSink`), a captura guarda todo quadro e cada quadro novo vai em JPEG cru.
@@ -418,5 +471,39 @@ mod tests {
         assert_eq!(opus_stereo("v=0\r\n"), "v=0\r\n");
         let sem_fmtp = opus_stereo("v=0\r\na=rtpmap:111 opus/48000/2\r\n");
         assert_eq!(sem_fmtp, "v=0\r\na=rtpmap:111 opus/48000/2\r\na=fmtp:111 stereo=1;sprop-stereo=1;maxaveragebitrate=128000\r\n");
+    }
+}
+
+#[cfg(test)]
+mod transceiver {
+    use super::*;
+    use libwebrtc::peer_connection_factory::RtcConfiguration;
+
+    /// Os encodings de cada modo têm de ser aceitos pelo add_transceiver (simulcast 720p/360p).
+    #[test]
+    fn encodings_dos_modos_sao_aceitos() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let _rt = rt.enter();
+        let factory = PeerConnectionFactory::default();
+        for mode in [ContentMode::Motion, ContentMode::Text] {
+            let m = mode.params();
+            let pc = factory.create_peer_connection(RtcConfiguration::default()).unwrap();
+            let video = NativeVideoSource::new(VideoResolution { width: MAX_W as u32, height: MAX_H as u32 }, m.screencast);
+            let track = factory.create_video_track("t", video);
+            let tr = pc.add_transceiver(
+                MediaStreamTrack::Video(track),
+                RtpTransceiverInit {
+                    direction: RtpTransceiverDirection::SendOnly,
+                    stream_ids: vec!["s".into()],
+                    send_encodings: vec![encoding("a", m.high_bps, 1.0, true), encoding("b", m.low_bps, 2.0, true)],
+                },
+            );
+            assert!(tr.is_ok(), "{mode:?}: {:?}", tr.err());
+            let tr = tr.unwrap();
+            let mut p = tr.sender().parameters();
+            mode.apply(&mut p);
+            assert!(tr.sender().set_parameters(p).is_ok(), "{mode:?}: set_parameters com a preferência do modo");
+            pc.close();
+        }
     }
 }

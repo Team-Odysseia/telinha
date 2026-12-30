@@ -22,6 +22,32 @@ test.afterEach(() => {
   app = null;
 });
 
+// Guarda as RTCPeerConnection da página para ler o getStats (codec recebido).
+const trackPeerConnections = (page: Page) =>
+  page.addInitScript(() => {
+    const Original = window.RTCPeerConnection;
+    const w = window as unknown as { __pcs: RTCPeerConnection[] };
+    w.__pcs = [];
+    window.RTCPeerConnection = class extends Original {
+      constructor(...args: ConstructorParameters<typeof RTCPeerConnection>) {
+        super(...args);
+        w.__pcs.push(this);
+      }
+    } as typeof RTCPeerConnection;
+  });
+
+// mimeType do vídeo recebido (ex.: "video/H264"), ou "" se ainda não há.
+const receivedVideoCodec = (page: Page) =>
+  page.evaluate(async () => {
+    for (const pc of (window as unknown as { __pcs: RTCPeerConnection[] }).__pcs) {
+      const stats = await pc.getStats();
+      for (const s of stats.values()) {
+        if (s.type === "inbound-rtp" && s.kind === "video" && s.codecId) return (stats.get(s.codecId)?.mimeType as string) ?? "";
+      }
+    }
+    return "";
+  });
+
 const videoWidth = (page: Page) => page.locator("video").first().evaluate((v: HTMLVideoElement) => v.videoWidth);
 
 // Pico do áudio recebido (0 a 1) medido por ~1 s com WebAudio.
@@ -73,9 +99,12 @@ test("app pareado transmite na sala do navegador", async ({ browser }) => {
   await a.page.getByRole("button", { name: "Transmitir", exact: true }).click();
   await expect(a.page.getByRole("button", { name: "Parar transmissão" })).toBeVisible({ timeout: 30_000 });
 
+  await trackPeerConnections(b.page);
   await joinRoom(b.page, url, "bia");
   await b.page.locator("[data-member]", { hasText: "ana" }).click();
   await expect.poll(() => videoWidth(b.page), { timeout: 30_000 }).toBe(1280);
+  // VP8 em todo sistema: o H.264 do VideoToolbox (Mac) congelava a cada poucos segundos.
+  await expect.poll(() => receivedVideoCodec(b.page), { timeout: 15_000 }).toBe("video/VP8");
   await expect(a.page.locator("[data-member]", { hasText: "ana" }).locator("[data-viewers]")).toHaveText("👁 1");
   // O tom de 440 Hz do app chega com som (amplitude 0,3 na origem).
   await expect.poll(() => audioPeak(b.page), { timeout: 30_000 }).toBeGreaterThan(0.1);
